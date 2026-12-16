@@ -5,4 +5,5 @@ pip install pywebview && python3 test_webview.py
 import webview
 win = webview.create_window("咪咕播放验证",
     "https://www.miguvideo.com/p/live/120000604263", width=1200, height=800)
-webview.start()
+webview.start(user_agent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+    "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15")
