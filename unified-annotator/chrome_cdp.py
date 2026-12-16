@@ -17,27 +17,38 @@ class ChromeCDP:
             if p and os.path.exists(p): return p
         raise RuntimeError("没找到 Chrome，请先安装 Google Chrome")
     def launch(self, url="about:blank"):
-        # 已有 Chrome 在跑（上次没关）：直接复用并导航，不再 spawn 被单例吞掉
-        try:
-            self._refresh_target()
-            if self.ws:
-                self.navigate(url); return
-        except Exception:
-            self.ws = None
+        """把 URL 交给 Chrome 命令行打开（已有进程则新开标签），再 attach 到该标签。
+        不用 CDP Page.navigate：实测其在 vc 的 Chrome 上新开 about:blank 且原标签不动。"""
+        from urllib.parse import urlparse
+        host = urlparse(url).netloc
         extra = os.environ.get("ANNOTATOR_CHROME_ARGS", "").split()
         args = [self._chrome_bin()] + extra + [f"--remote-debugging-port={PORT}",
                 f"--user-data-dir={self.profile_dir}", "--no-first-run",
                 "--window-position=0,0", "--window-size=1050,950", url]
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for _ in range(50):
+        for _ in range(60):
             try:
-                self._refresh_target()
-                if self.ws: break
+                tabs = json.loads(urllib.request.urlopen(
+                    f"http://127.0.0.1:{PORT}/json", timeout=2).read())
+                pages = [t for t in tabs if t.get("type") == "page"]
+                pick = next((t for t in pages if host and host in t.get("url", "")), None)
+                if pick:
+                    import websocket
+                    if getattr(self, "_ws_url", None) != pick["webSocketDebuggerUrl"]:
+                        try:
+                            if self.ws: self.ws.close()
+                        except Exception: pass
+                        self.ws = websocket.create_connection(
+                            pick["webSocketDebuggerUrl"], timeout=10)
+                        self._ws_url = pick["webSocketDebuggerUrl"]
+                        self._call("Page.enable"); self._call("Runtime.enable")
+                        self._call("Network.enable")
+                    print("ATTACHED:", pick.get("url"), flush=True)
+                    return
             except Exception: pass
             time.sleep(0.3)
-        if not self.ws: raise RuntimeError("Chrome 启动了但 CDP 连不上，检查 19222 端口占用")
         print("TABS:", self.tabs(), flush=True)
-        self.navigate(url)  # 强制导航，不依赖启动参数（单例/恢复会话会落在 about:blank）
+        raise RuntimeError(f"Chrome 已启动但没找到 {host} 标签页，看终端 TABS 输出")
     def _call(self, method, params=None):
         self._id += 1; mid = self._id
         self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
@@ -80,7 +91,8 @@ class ChromeCDP:
         pages = [t for t in tabs if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
         if not pages: return
         pick = next((t for t in pages if "miguvideo.com" in t.get("url","")
-                     or "v.qq.com" in t.get("url","")), pages[0])
+                     or "v.qq.com" in t.get("url","")), None)
+        if pick is None: return  # 没有视频标签就保持现有连接，绝不跳 about:blank
         if pick["webSocketDebuggerUrl"] != getattr(self, "_ws_url", None):
             import websocket
             try:
