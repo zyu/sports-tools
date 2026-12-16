@@ -68,9 +68,12 @@ def capture_js(site):
         const c = document.createElement('canvas');
         c.width = v.videoWidth; c.height = v.videoHeight;
         const ctx = c.getContext('2d'); ctx.drawImage(v, 0, 0);
-        const d = ctx.getImageData(0, 0, Math.min(64,c.width), Math.min(64,c.height)).data;
-        let black = true;
-        for (let i = 0; i < d.length; i += 4) if (d[i]+d[i+1]+d[i+2] > 12) { black = false; break; }
+        let black = true;  // 全帧 8x8 网格采样，防左上角黑边误判
+        outer: for (let gy = 0; gy < 8; gy++) for (let gx = 0; gx < 8; gx++) {
+          const d = ctx.getImageData(Math.floor(c.width*(gx+0.5)/8),
+                                     Math.floor(c.height*(gy+0.5)/8), 1, 1).data;
+          if (d[0]+d[1]+d[2] > 12) { black = false; break outer; }
+        }
         const r = v.getBoundingClientRect();
         return JSON.stringify({ok:true, black, current_ms:Math.round(v.currentTime*1000),
           rect:{x:r.x,y:r.y,w:r.width,h:r.height},

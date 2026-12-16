@@ -2,7 +2,7 @@
 QtWebEngine 官方 wheel 无 H.264/Widevine（2026-12-16 实测 h264='' widevine-no），咪咕/腾讯播不了。"""
 import json, os, subprocess, sys, time, urllib.request
 
-CHROME_PATHS = [
+CHROME_PATHS = [os.environ.get("ANNOTATOR_CHROME_BIN", ""),
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
     "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
@@ -14,7 +14,7 @@ class ChromeCDP:
         self.profile_dir = profile_dir; self.proc = None; self.ws = None; self._id = 0
     def _chrome_bin(self):
         for p in CHROME_PATHS:
-            if os.path.exists(p): return p
+            if p and os.path.exists(p): return p
         raise RuntimeError("没找到 Chrome，请先安装 Google Chrome")
     def launch(self, url="about:blank"):
         # 已有 Chrome 在跑（上次没关）：直接复用并导航，不再 spawn 被单例吞掉
@@ -24,7 +24,8 @@ class ChromeCDP:
                 self.navigate(url); return
         except Exception:
             self.ws = None
-        args = [self._chrome_bin(), f"--remote-debugging-port={PORT}",
+        extra = os.environ.get("ANNOTATOR_CHROME_ARGS", "").split()
+        args = [self._chrome_bin()] + extra + [f"--remote-debugging-port={PORT}",
                 f"--user-data-dir={self.profile_dir}", "--no-first-run",
                 "--window-position=0,0", "--window-size=1050,950", url]
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
