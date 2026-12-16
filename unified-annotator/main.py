@@ -2,7 +2,7 @@
 """统一标注台：内嵌 Chromium 开咪咕/腾讯，切段 + 截帧画框，标签走 config.json。
 依赖：pip install PySide6（QtWebEngine 随包）。"""
 import base64, json, os, sys
-from PySide6.QtCore import Qt, QTimer, QUrl, QRectF, QPointF
+from PySide6.QtCore import Qt, QTimer, QUrl, QRectF, QPointF, QThread, Signal
 from PySide6.QtGui import QPixmap, QPainter, QPen, QColor, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLineEdit, QPushButton, QLabel, QListWidget, QComboBox, QTabWidget, QFileDialog,
@@ -301,10 +301,20 @@ class Main(QMainWindow):
     # ---- 截帧 ----
     def capture(self):
         if not self.bridge.state:
-            QMessageBox.warning(self, "提示", "扩展还没上报：确认视频页已打开且扩展已装"); return
-        res = self.bridge.request_capture()
+            QMessageBox.warning(self, "提示", "扩展还没上报：确认视频页已打开、扩展已装且已刷新页面"); return
+        if getattr(self, "_cap_thread", None) and self._cap_thread.isRunning(): return
+        self.frame_info.setText("截帧中…")
+        class Cap(QThread):
+            done = Signal(object)
+            def run(self_): self_.done.emit(self.bridge.request_capture())
+        self._cap_thread = Cap(self)
+        self._cap_thread.done.connect(self._capture_done)
+        self._cap_thread.start()
+    def _capture_done(self, res):
         if res is None:
-            QMessageBox.warning(self, "截帧超时", "扩展 8 秒没回结果，确认视频在播放"); return
+            self.frame_info.setText("截帧超时：扩展没回结果，刷新视频页再试")
+            QMessageBox.warning(self, "截帧超时", "扩展 8 秒没回结果：刷新咪咕页（让扩展重新注入）再截")
+            return
         self._on_capture(json.dumps(res))
     def _on_capture(self, res):
         try: d = json.loads(res)
