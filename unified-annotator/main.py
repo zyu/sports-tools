@@ -7,7 +7,8 @@ from PySide6.QtGui import QPixmap, QPainter, QPen, QColor, QShortcut, QKeySequen
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLineEdit, QPushButton, QLabel, QListWidget, QComboBox, QTabWidget, QFileDialog,
     QMessageBox, QFormLayout, QSplitter, QDoubleSpinBox)
-import chrome_cdp
+import bridge as bridge_mod
+import webbrowser
 import core
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -110,9 +111,11 @@ class Main(QMainWindow):
         self.cfg = core.load_config(); self.site = "generic"; self.source_id = ""
         self.marker = core.Marker(); self.frames = []; self.cur_ms = None; self.duration_ms = None
         self.scene = self.cfg["segment_labels"][0]["code"] if self.cfg["segment_labels"] else ""
-        # 浏览器：本机真 Chrome app 窗口 + CDP（QtWebEngine 无 H.264/Widevine，播不了咪咕/腾讯）
-        self.chrome = chrome_cdp.ChromeCDP(os.path.join(WORK, "chrome-profile"))
-        self.view = QLabel("粘贴 URL 回车后，Chrome 窗口会在左侧打开\n（登录态存 workspace/chrome-profile，登一次以后免登）")
+        # 浏览器：用户日常 Chrome + 桥接扩展（咪咕反调试杀 CDP/QtWebEngine 无编解码，均已实测排除）
+        self.bridge = bridge_mod.Bridge()
+        self.view = QLabel("1. Chrome 装一次 extension/ 桥接扩展（开发者模式加载已解压）\n"
+                           "2. 粘贴咪咕/腾讯 URL 回车，在你已登录的 Chrome 里打开播放\n"
+                           "3. 面板自动收到播放时间，切段/截帧照常")
         self.view.setAlignment(Qt.AlignCenter)
         # 顶栏
         self.url_edit = QLineEdit(); self.url_edit.setPlaceholderText("粘贴咪咕/腾讯视频 URL，回车打开（应用内登录播放）")
@@ -224,19 +227,11 @@ class Main(QMainWindow):
         if not url.startswith("http"): url = "https://" + url
         self.site, self.source_id = core.detect_site(url)
         self.sid_edit.setText(self.source_id); self._restore_state()
-        try:
-            self.chrome.launch(url)
-            self.status.setText(f"{self.site} · {self.source_id or 'source_id 待填'} · Chrome 已打开")
-            QTimer.singleShot(3000, lambda: print(
-                "TABS@3s:", self.chrome.tabs(),
-                "| URL:", self.chrome.evaluate("location.href"), flush=True))
-        except Exception as e:
-            QMessageBox.warning(self, "Chrome 启动失败", str(e))
+        webbrowser.open(url)
+        self.status.setText(f"{self.site} · {self.source_id or 'source_id 待填'} · 已在 Chrome 打开，等扩展上报")
     def probe(self):
-        if not self.chrome.alive: return
-        try: res = self.chrome.evaluate(core.probe_js(self.site))
-        except Exception: return
-        self._on_probe(res)
+        st = self.bridge.state
+        if st: self._on_probe(json.dumps(st))
     def _on_probe(self, res):
         try: d = json.loads(res)
         except Exception: return
@@ -305,10 +300,12 @@ class Main(QMainWindow):
 
     # ---- 截帧 ----
     def capture(self):
-        if not self.chrome.alive:
-            QMessageBox.warning(self, "提示", "先打开视频页"); return
-        try: self._on_capture(self.chrome.evaluate(core.capture_js(self.site)))
-        except Exception as e: QMessageBox.warning(self, "截帧失败", str(e))
+        if not self.bridge.state:
+            QMessageBox.warning(self, "提示", "扩展还没上报：确认视频页已打开且扩展已装"); return
+        res = self.bridge.request_capture()
+        if res is None:
+            QMessageBox.warning(self, "截帧超时", "扩展 8 秒没回结果，确认视频在播放"); return
+        self._on_capture(json.dumps(res))
     def _on_capture(self, res):
         try: d = json.loads(res)
         except Exception: d = {"ok": False}
@@ -317,12 +314,14 @@ class Main(QMainWindow):
             pix = QPixmap(); pix.loadFromData(base64.b64decode(d["data_url"].split(",", 1)[1]))
             self.canvas.set_image(pix)
             self.frame_info.setText(f"已截帧 @ {self.cur_frame_ms/1000:.2f}s（canvas 直抓）")
-        else:  # 黑帧/跨域：CDP 截图按 video 矩形裁剪
+        else:  # 黑帧/跨域：扩展截可见区，本地按 video 矩形裁剪
             pix = QPixmap(); r = d.get("rect")
-            try:
-                b64 = self.chrome.screenshot_clip(r) if r and r["w"] > 10 else None
-                if b64: pix.loadFromData(base64.b64decode(b64))
-            except Exception: pass
+            if d.get("data_url"):
+                pix.loadFromData(base64.b64decode(d["data_url"].split(",", 1)[1]))
+                if r and r["w"] > 10:
+                    dpr = d.get("dpr", 1)
+                    pix = pix.copy(int(r["x"]*dpr), int(r["y"]*dpr),
+                                   int(r["w"]*dpr), int(r["h"]*dpr))
             self.canvas.set_image(pix)
             self.frame_info.setText(f"已截帧 @ {(self.cur_frame_ms or 0)/1000:.2f}s"
                                     "（canvas 黑帧，已降级视图截图裁剪，含播放器边框需留意）")

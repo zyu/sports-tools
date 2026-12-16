@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "统一标注台桥接",
+  "version": "1.0.0",
+  "permissions": ["tabs", "activeTab"],
+  "host_permissions": ["https://www.miguvideo.com/*", "https://v.qq.com/*",
+                       "http://127.0.0.1:18766/*"],
+  "background": {"service_worker": "background.js"},
+  "content_scripts": [{
+    "matches": ["https://www.miguvideo.com/*", "https://v.qq.com/*"],
+    "js": ["content.js"], "run_at": "document_idle", "all_frames": true
+  }]
+}
