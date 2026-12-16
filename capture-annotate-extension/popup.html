@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: -apple-system, "PingFang SC", sans-serif; width: 440px; margin: 10px; font-size: 12px; }
+  h3 { margin: 4px 0 8px; font-size: 14px; }
+  textarea { width: 100%; box-sizing: border-box; height: 50px; font-size: 11px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; margin-top: 8px; }
+  label { display: flex; flex-direction: column; gap: 2px; color: #555; }
+  input, select { padding: 3px 5px; font-size: 12px; border: 1px solid #ccc; border-radius: 4px; }
+  .row { display: flex; gap: 6px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
+  button { padding: 6px 10px; border: 0; border-radius: 6px; background: #1677ff; color: #fff; cursor: pointer; font-size: 12px; }
+  button.secondary { background: #eee; color: #333; }
+  button.pf-active { background: #1677ff; color: #fff; }
+  button.danger { background: #f3f3f3; color: #c0392b; }
+  #status { margin-top: 8px; color: #27ae60; min-height: 16px; }
+  .hint { color: #888; margin-top: 6px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<h3>体育人物采集标注 V3.0</h3>
+<div>把 matches.csv 里对应的一行粘到下面，自动填好比赛信息（个人项目 home/away 填 —，用 player_a/player_b）：</div>
+<textarea id="paste" placeholder="粘贴一行 matches.csv（16 列，不带表头；Excel 整行复制也可以）"></textarea>
+<div class="row"><button id="import" class="secondary">导入这一行</button><span id="count"></span></div>
+<div class="grid" id="form"></div>
+<div class="row">
+  <span>抓取平台：</span>
+  <button id="pfAuto" class="secondary">自动</button>
+  <button id="pfTencent" class="secondary">腾讯视频</button>
+  <button id="pfMigu" class="secondary">咪咕视频</button>
+</div>
+<div class="row">
+  <button id="capture">截取当前帧并标注</button>
+  <button id="export" class="secondary">导出本场 CSV</button>
+  <button id="clear" class="danger">清空本场记录</button>
+</div>
+<div class="row">
+  <button id="importRows" class="secondary">批量导入已标注 CSV</button>
+  <input type="file" id="importFiles" accept=".csv,text/csv" multiple style="display:none">
+</div>
+<div style="margin-top:10px">继续标注（已有记录 / 刚导入的比赛）：</div>
+<div class="row">
+  <select id="resumeMatch" style="flex:1"></select>
+  <button id="resumeSetMeta" class="secondary">设为当前比赛</button>
+</div>
+<div class="row">
+  <button id="resumeBtn" class="secondary">选图并打开多帧标注</button>
+  <input type="file" id="resumeImage" accept=".jpg,.jpeg,image/jpeg" multiple style="display:none">
+</div>
+<div class="row">
+  <button id="resumeOpen" class="secondary">打开多帧标注（选中比赛）</button>
+</div>
+<div id="status"></div>
+<div class="hint">快捷键：Alt+Shift+N（可在 chrome://extensions/shortcuts 修改）。在任意视频页截图后会自动打开标注页：拖鼠标画人框/脸框、填判定字段、保存。图片存到下载目录，CSV 名为 images_&lt;比赛键&gt;.csv（43 列），每次保存自动更新。DRM 保护的视频流截出来会是黑帧，插件会提示，换开放片源再采。<br>抓取平台（v1.9.0）：默认「自动」按页面域名识别；腾讯视频/咪咕视频的播放器常嵌在 iframe 里，插件会探测页面全部 frame、自动选正片抓取。自动选错时（比如抓到推荐位小窗），切到对应平台再截，插件会按该平台的播放器结构优先选正片。<br>批量导入：选一个或多个之前导出的 images_*.csv（43 列），按 image_id 合并进插件记录（同 id 以导入文件为准覆盖），之后可继续标注、导出，或对已导入的帧重新截同帧后在标注页恢复修改。</div>
+<script src="common.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

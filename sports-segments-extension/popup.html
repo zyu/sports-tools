@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8">
+<style>body{width:340px;font:13px/1.5 system-ui,sans-serif;margin:10px}button{padding:4px 8px;cursor:pointer}
+input,select{padding:3px} .row{display:flex;gap:6px;margin:6px 0}.row>*{flex:1}
+#scenes{display:flex;flex-wrap:wrap;gap:4px}#scenes button.on{background:#2a6;color:#fff}
+#list{max-height:150px;overflow:auto;font-size:12px}#msg{color:#070;min-height:18px;white-space:pre-wrap}
+fieldset{margin-top:10px}legend{font-weight:bold}</style>
+<b>Sports 切段 V3.0</b> <span id="ver"></span>
+<div class="row"><input id="sid" placeholder="source_id（咪咕页自动识别）"><button id="saveSid" style="flex:0 0 60px">保存</button></div>
+<div id="time" style="font-size:18px">--:--:--.---</div>
+<div id="pending" style="color:#a60"></div>
+<div id="scenes"></div>
+<div class="row"><button id="start">标记开始 Alt+I</button><button id="end">标记结束 Alt+O</button></div>
+<div class="row"><button id="panel">页面悬浮面板 开/关</button></div>
+<div id="list"></div>
+<div class="row"><button id="export">导出 segments.csv</button>
+<label style="text-align:center;border:1px solid #888;padding:4px;cursor:pointer">导入续切<input id="import" type="file" accept=".csv" hidden></label>
+<button id="clear">清空本场</button></div>
+<fieldset><legend>生成 sources / matches 登记行</legend>
+<div class="row"><input id="league" placeholder="联赛 EPL"><input id="season" placeholder="赛季 2526"><input id="stage" placeholder="阶段 REG"></div>
+<div class="row"><input id="round" placeholder="轮次"><input id="date" placeholder="日期 2025-08-24"></div>
+<div class="row"><input id="home" placeholder="主队码 ARS"><input id="away" placeholder="客队码 LEE"></div>
+<div class="row"><input id="pool" placeholder="pool train"><input id="split" placeholder="split S0"></div>
+<button id="registry" style="width:100%">下载 sources.csv + matches.csv</button></fieldset>
+<div id="msg"></div>
+<script src="common.js"></script><script src="popup.js"></script>

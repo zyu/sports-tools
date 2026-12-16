@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>标注页 · 体育人物 V3.0</title>
+<style>
+  body { font-family: -apple-system, "PingFang SC", sans-serif; margin: 16px; font-size: 13px; color: #222; }
+  h2 { margin: 2px 0 6px; font-size: 16px; }
+  .meta { color: #666; margin-bottom: 10px; line-height: 1.6; word-break: break-all; }
+  #warn { display: none; background: #fdf1f1; border: 1px solid #f2c7c7; padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; }
+  .layout { display: flex; gap: 16px; align-items: flex-start; flex-wrap: nowrap; }
+  #stage { flex: none; background: #111; line-height: 0; }
+  .panel { width: 340px; flex: none; }
+  .btnrow { display: flex; gap: 6px; margin: 10px 0; flex-wrap: wrap; align-items: center; }
+  button { padding: 7px 12px; border: 0; border-radius: 6px; background: #1677ff; color: #fff; cursor: pointer; font-size: 13px; }
+  button.secondary { background: #eee; color: #333; }
+  button.mode { background: #eee; color: #333; }
+  button.mode.active { background: #1677ff; color: #fff; }
+  button.faceMode.active { background: #fa8c16; }
+  #zoomLabel { min-width: 48px; text-align: center; color: #555; font-variant-numeric: tabular-nums; }
+  #groupBar { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 6px; }
+  .chip { background: #eee; color: #333; padding: 5px 10px; }
+  .chip.active { background: #1677ff; color: #fff; }
+  .chip.bad { background: #fdecec; color: #c0392b; box-shadow: inset 0 0 0 1px #c0392b; }
+  .chip.bad.active { background: #c0392b; color: #fff; }
+  #groupTitle { font-weight: 600; margin-top: 2px; }
+  #status { margin-top: 8px; color: #27ae60; min-height: 18px; line-height: 1.5; }
+  .hint { color: #888; line-height: 1.6; }
+  #savedList { font-size: 12px; color: #555; line-height: 1.7; word-break: break-all; }
+  /* 属性弹窗 */
+  #modalMask { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; align-items: flex-start; justify-content: center; z-index: 50; }
+  #modal { background: #fff; margin-top: 5vh; width: 384px; max-height: 90vh; overflow: auto; border-radius: 10px; padding: 16px 18px; }
+  #modal h3 { margin: 2px 0 8px; font-size: 15px; }
+  #modal label { display: block; margin: 7px 0 2px; color: #555; }
+  #modal input, #modal select { width: 100%; box-sizing: border-box; padding: 5px 6px; font-size: 13px; border: 1px solid #ccc; border-radius: 4px; }
+  #modal input.invalid, #modal select.invalid { border: 2px solid #c0392b; background: #fdf1f1; }
+  #modal label.labbad { color: #c0392b; font-weight: 600; }
+  #modal .req { color: #c0392b; }
+  #modalErr { color: #c0392b; min-height: 18px; margin-top: 8px; line-height: 1.5; font-weight: 600; }
+  .clsBtn { background: #eee; color: #333; padding: 6px 10px; }
+  .clsBtn.active { background: #1677ff; color: #fff; }
+  #frameStrip { display: flex; gap: 6px; overflow-x: auto; padding: 2px 0 8px; max-width: 1100px; }
+  .fchip { background: #eee; color: #333; padding: 5px 9px; white-space: nowrap; flex: none; }
+  .fchip.active { background: #1677ff; color: #fff; }
+  .fchip.noimg { opacity: .65; box-shadow: inset 0 0 0 1px #999; }
+  #noImage { display: none; border: 1.5px dashed #999; border-radius: 8px; padding: 26px; max-width: 1000px; color: #555; line-height: 1.7; background: #fafafa; }
+</style>
+</head>
+<body>
+<h2>标注当前帧</h2>
+<div class="meta" id="metaLine">加载中…</div>
+<div id="warn"></div>
+<div class="layout">
+  <div>
+    <div class="btnrow" style="margin-bottom:2px">
+      <span style="color:#555">对象类（先选再画）：</span>
+      <span id="classPalette"></span>
+    </div>
+    <div class="btnrow">
+      <button id="framePrev" class="secondary">← 上一帧</button>
+      <span id="framePos" style="min-width:86px; text-align:center; color:#555">第 1 / 1 帧</span>
+      <button id="frameNext" class="secondary">下一帧 →</button>
+      <span class="hint" style="margin:0">快捷键 , / . 切帧；帧条可点选</span>
+    </div>
+    <div id="frameStrip"></div>
+    <div class="btnrow">
+      <button id="modeBbox" class="mode active">画人框（person bbox）</button>
+      <button id="modeFace" class="mode faceMode">画脸框（face bbox）</button>
+      <button id="clearBoxes" class="secondary">清除本组框</button>
+      <button id="btnNew" class="secondary">＋ 新建一组</button>
+      <button id="btnDel" class="secondary">删除本组</button>
+    </div>
+    <div class="btnrow">
+      <button id="zoomOut" class="secondary">－</button>
+      <span id="zoomLabel">—</span>
+      <button id="zoomIn" class="secondary">＋</button>
+      <button id="zoomFit" class="secondary">适应窗口</button>
+      <button id="zoom100" class="secondary">1:1</button>
+      <span class="hint" style="margin:0">滚轮缩放（以光标为中心）· 按住空格或 Alt 拖动平移画面</span>
+      <span id="drawHint" style="min-width:170px"></span>
+    </div>
+    <div id="stage">
+      <canvas id="editor"></canvas>
+      <img id="frame" alt="截取的帧" style="display:none">
+    </div>
+    <div id="noImage">
+      这一帧还没有图片（从 CSV 导入的记录只有标注数据）。<br>
+      <button id="pickFrameImg" style="margin-top:8px">选择这帧的 JPG 文件</button>
+      <input type="file" id="frameImgFile" accept=".jpg,.jpeg,image/jpeg" style="display:none">
+      <div class="hint">从下载目录里选文件名与本帧一致的那张图；选好后本帧就能正常画框，保存时不会重复下载图片。</div>
+    </div>
+    <div class="hint" style="max-width:1000px">画布是开源编辑器 Fabric.js：一组 = 一个对象的人框 + 脸框 + 属性。点「＋ 新建一组」逐个加；<b>点画面上已画的框即选中那一组</b>（或点右侧组标签），拖动移动、拖四角控制点缩放；空白处拖动给当前组画当前模式的框。<b>画完人框会自动弹出属性窗</b>填写（双击框或点右侧「编辑属性」也能打开）。<b>脸框画在人框里面</b>：切「画脸框」后在人框内拖动就是画脸框，不会拖动人框；要移动人框先切回「画人框」。小脸先滚轮放大再画更准。脸短边 &lt;80px 时按规格不给脸框，保存时会自动去掉并提示。<br>快捷键：<b>1</b> 人框 / <b>2</b> 脸框 · <b>N</b> 新建一组 · <b>方向键</b>微调选中的框（Shift 大步）· <b>Del</b> 删当前模式的框 · <b>Ctrl+Enter</b> 保存全部 · 弹窗里 <b>Enter</b> 确定 / <b>Esc</b> 取消。未保存的编辑会自动存草稿，关页重开不丢。</div>
+  </div>
+  <div class="panel">
+    <div id="savedList"></div>
+    <div id="groupTitle">当前组：组 1</div>
+    <div id="groupBar"></div>
+    <div class="btnrow">
+      <button id="btnAttr" class="secondary">编辑属性</button>
+      <button id="save">保存全部对象</button>
+      <button id="btnSaveBack">保存并回视频页</button>
+      <button id="done" class="secondary">完成本帧，关闭</button>
+    </div>
+    <div id="status"></div>
+    <div class="hint">属性在弹窗里填：person 的 subject_id 与 period 是必填，缺了会红框红字警告、组标签也会标 ⚠。非 person 行保存时自动处理：subject_id 写 —、动作两列固定 AC24（规格 §6.1）。保存即交付：sharp、usable 等列全部按图实算，labels/&lt;frame_id&gt;.txt 同步生成。本帧重开标注页会恢复已保存的各组，可继续改；再次保存整帧覆盖。</div>
+  </div>
+</div>
+
+<div id="modalMask">
+  <div id="modal">
+    <h3 id="modalTitle">组 1 · 属性</h3>
+    <label>object_class（对象类，点选）</label>
+    <div id="modalClassBtns" class="btnrow" style="margin:2px 0 4px"></div>
+    <select id="object_class" style="display:none"></select>
+    <label id="lab_subject_id" data-person-only>subject_id（名单编号，认不出写 pending_ 前缀）<span class="req">*</span></label>
+    <div style="display:flex; gap:6px; align-items:center">
+      <input id="subject_id" placeholder="person 行必填；非 person 行自动写 —" style="flex:1">
+      <button id="btnPending" class="secondary" type="button" title="填入 pending_ 前缀，只需再补编号">pending_ 前缀</button>
+    </div>
+    <label>scene_code（最终以段表回填为准，这里先按画面选）</label>
+    <select id="scene_code"></select>
+    <label id="lab_period">period（节次）<span class="req">*</span></label>
+    <select id="period"></select>
+    <label>yaw（朝向）</label>
+    <select id="yaw"></select>
+    <label>occl（是否遮挡）</label>
+    <select id="occl"><option value="no">no</option><option value="yes">yes</option></select>
+    <label>occl_part（遮挡部位，occl=no 时固定 none）</label>
+    <select id="occl_part"></select>
+    <label>watermark_overlay（水印压盖）</label>
+    <select id="watermark_overlay"></select>
+    <label>is_original</label>
+    <select id="is_original"></select>
+    <label data-person-only>action_primary（主动作，恰好一个）</label>
+    <select id="action_primary"></select>
+    <label data-person-only>action_secondary（副动作，多个用英文分号 ; 分隔，没有就留空→写 —）</label>
+    <input id="action_secondary" placeholder="如 AC16；不要把主码再写进来">
+    <div id="modalErr"></div>
+    <div class="btnrow">
+      <button id="modalOk">确定</button>
+      <button id="btnCopyPrev" class="secondary" type="button">套用上一组属性</button>
+      <button id="modalCancel" class="secondary">取消</button>
+    </div>
+  </div>
+</div>
+
+<script src="common.js"></script>
+<script src="fabric.min.js"></script>
+<script src="annotator.js"></script>
+</body>
+</html>

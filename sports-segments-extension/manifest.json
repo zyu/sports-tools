@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Sports 切段 (V3.0 Segments)",
+  "version": "1.0.2",
+  "description": "在咪咕等回放页边看边切段（S01–S10），导出 V3.0 segments.csv，并生成 sources/matches 登记行。",
+  "action": { "default_popup": "popup.html", "default_title": "Sports 切段 V3.0" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["storage", "downloads", "activeTab", "tabs", "webNavigation", "scripting"],
+  "host_permissions": ["*://*/*"],
+  "content_scripts": [{ "matches": ["*://*/*"], "js": ["common.js", "content.js"], "all_frames": true, "run_at": "document_idle" }]
+}

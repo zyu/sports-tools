@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.venv/
+workspace/
+.browser-profile/
+cookies.txt
+stream.json
+config.json
+*.mp4
+frames/
+segments.csv
+images.csv
+annotations.json
