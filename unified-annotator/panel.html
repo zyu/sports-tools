@@ -51,7 +51,7 @@ button{cursor:pointer} .row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
 <div id="cvWrap" style="position:relative;overflow:hidden;width:100%;height:360px;min-width:240px;border:1px solid #39427a">
 <canvas id="cv" width="640" height="360" style="width:100%;height:100%;display:block"></canvas>
 <div id="cvHandle" title="拖动改画布大小（保持画面比例）" style="position:absolute;right:0;bottom:0;width:20px;height:20px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,#4cc9f0 50%)"></div></div>
-<div class="muted">多边形/折线：逐点点击，双击结束 · 点/文字：单击落点 · 箭头：拖动</div>
+<div class="muted">多边形/折线：逐点点击双击结束 · 选中后拖顶点改形、点蓝色边中点加点、右键顶点删点 · 矩形选中后拖八手柄改大小</div>
 <div id="annoList"></div>
 <div class="row"><input id="annoEdit" placeholder="选中批注的标签/文字" style="flex:1">
 <button onclick="applyAnnoEdit()">应用编辑</button>
@@ -114,7 +114,9 @@ function draw(){const cv=$('cv'),ctx=cv.getContext('2d');
   ctx.fillStyle='#fff';ctx.font=`${14/scale}px system-ui`;
   ctx.fillText(b.label,b.x1*img.width+2,b.y1*img.height-4/scale);
   if(i==selBox){ctx.fillStyle='#ff8c42';
-   ctx.fillRect(b.x2*img.width-5/scale,b.y2*img.height-5/scale,10/scale,10/scale);}});
+   [[b.x1,b.y1],[(b.x1+b.x2)/2,b.y1],[b.x2,b.y1],[b.x2,(b.y1+b.y2)/2],
+    [b.x2,b.y2],[(b.x1+b.x2)/2,b.y2],[b.x1,b.y2],[b.x1,(b.y1+b.y2)/2]]
+   .forEach(q=>ctx.fillRect(q[0]*img.width-4/scale,q[1]*img.height-4/scale,8/scale,8/scale));}});
  annos.concat(draft?[draft]:[]).forEach((a,ai)=>{const sel=ai==selAnno&&ai<annos.length;
   ctx.strokeStyle=sel?'#ff8c42':'#ffd166';ctx.fillStyle=ctx.strokeStyle;
   ctx.lineWidth=(sel?3.5:2)/scale;const P=a.points.map(q=>[q[0]*img.width,q[1]*img.height]);
@@ -127,8 +129,12 @@ function draw(){const cv=$('cv'),ctx=cv.getContext('2d');
     ctx.beginPath();ctx.moveTo(ex,ey);
     ctx.lineTo(ex-L*Math.cos(ang-.45),ey-L*Math.sin(ang-.45));
     ctx.moveTo(ex,ey);ctx.lineTo(ex-L*Math.cos(ang+.45),ey-L*Math.sin(ang+.45));ctx.stroke();}}});
- if(selAnno>=0&&annos[selAnno]){ctx.fillStyle='#ff8c42';
-  annos[selAnno].points.forEach(q=>ctx.fillRect(q[0]*img.width-4/scale,q[1]*img.height-4/scale,8/scale,8/scale));}
+ if(selAnno>=0&&annos[selAnno]){const a=annos[selAnno];ctx.fillStyle='#ff8c42';
+  a.points.forEach(q=>ctx.fillRect(q[0]*img.width-4/scale,q[1]*img.height-4/scale,8/scale,8/scale));
+  if(a.type=='polygon'||a.type=='line'){ctx.fillStyle='#4cc9f0';
+   const n=a.points.length,edges=a.type=='polygon'?n:n-1;
+   for(let i=0;i<edges;i++){const q=a.points[i],r=a.points[(i+1)%n];
+    ctx.beginPath();ctx.arc((q[0]+r[0])/2*img.width,(q[1]+r[1])/2*img.height,4/scale,0,7);ctx.fill();}}}
  if(drag&&drag.mode=='new'){ctx.strokeStyle='#ff8c42';ctx.lineWidth=1/scale;ctx.setLineDash([4/scale]);
   ctx.strokeRect(drag.x,drag.y,drag.w,drag.h);ctx.setLineDash([]);}}
 function pos(e){const r=$('cv').getBoundingClientRect();
@@ -139,7 +145,28 @@ $('cv').onwheel=e=>{e.preventDefault();const p=pos(e);
  ox=p.cx-(p.cx-ox)*ns/scale; oy=p.cy-(p.cy-oy)*ns/scale; scale=ns; draw();};
 $('cv').ondblclick=e=>{if(draft&&(tool=='polygon'||tool=='line')){
  if(draft.points.length>=(tool=='polygon'?3:2))annos.push(draft);draft=null;renderAnnos();draw();}};
+$('cv').oncontextmenu=e=>{e.preventDefault();const p=pos(e);
+ if(selAnno>=0&&annos[selAnno]){const a=annos[selAnno],nx=p.x/img.width,ny=p.y/img.height;
+  const tol=12/scale/img.width;
+  const vi=a.points.findIndex(q=>Math.abs(q[0]-nx)<tol&&Math.abs(q[1]-ny)<tol*img.width/img.height);
+  if(vi>=0){if(a.points.length<=(a.type=='polygon'?3:2))return alert('点数已到最少，不能再删');
+   a.points.splice(vi,1);renderAnnos();draw();}}};
 $('cv').onmousedown=e=>{const p=pos(e);
+ if(e.button==2)return;
+ // 矩形八手柄
+ if(selBox>=0&&boxes[selBox]&&!e.altKey){const b=boxes[selBox],nx=p.x/img.width,ny=p.y/img.height;
+  const tol=12/scale/img.width,handles=[['nw',b.x1,b.y1],['n',(b.x1+b.x2)/2,b.y1],
+   ['ne',b.x2,b.y1],['e',b.x2,(b.y1+b.y2)/2],['se',b.x2,b.y2],
+   ['s',(b.x1+b.x2)/2,b.y2],['sw',b.x1,b.y2],['w',b.x1,(b.y1+b.y2)/2]];
+  const h=handles.find(h=>Math.abs(h[1]-nx)<tol&&Math.abs(h[2]-ny)<tol*img.width/img.height);
+  if(h){drag={mode:'boxResize',handle:h[0],orig:{...b}};return;}}
+ // 多边形/折线边中点加点
+ if(selAnno>=0&&annos[selAnno]&&!e.altKey){const a=annos[selAnno];
+  if(a.type=='polygon'||a.type=='line'){const nx=p.x/img.width,ny=p.y/img.height;
+   const tol=12/scale/img.width,n=a.points.length,edges=a.type=='polygon'?n:n-1;
+   for(let i=0;i<edges;i++){const q=a.points[i],r=a.points[(i+1)%n];
+    if(Math.abs((q[0]+r[0])/2-nx)<tol&&Math.abs((q[1]+r[1])/2-ny)<tol*img.width/img.height){
+     a.points.splice(i+1,0,[nx,ny]);drag={mode:'vertex',vi:i+1};renderAnnos();draw();return;}}}}
  if(!e.altKey){const nx=p.x/img.width,ny=p.y/img.height,tol=10/scale/img.width;
   if(selAnno>=0&&annos[selAnno]){const vi=annos[selAnno].points.findIndex(
     q=>Math.abs(q[0]-nx)<tol&&Math.abs(q[1]-ny)<tol*img.width/img.height);
