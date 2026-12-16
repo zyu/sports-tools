@@ -2,29 +2,223 @@
   "v3_sports": {
     "name": "V3.0 体育人物",
     "segment_labels": [
-      {"code":"S01","name":"比赛特写"},{"code":"S02","name":"比赛中景"},
-      {"code":"S03","name":"庆祝/情绪"},{"code":"S04","name":"替补席/教练席"},
-      {"code":"S05","name":"入场/通道"},{"code":"S06","name":"采访/发布会"},
-      {"code":"S07","name":"训练/热身"},{"code":"S08","name":"场外/生活"},
-      {"code":"S09","name":"演播室/主持台"},{"code":"S10","name":"执法"}],
+      {
+        "code": "S01",
+        "name": "比赛特写"
+      },
+      {
+        "code": "S02",
+        "name": "比赛中景"
+      },
+      {
+        "code": "S03",
+        "name": "庆祝/情绪"
+      },
+      {
+        "code": "S04",
+        "name": "替补席/教练席"
+      },
+      {
+        "code": "S05",
+        "name": "入场/通道"
+      },
+      {
+        "code": "S06",
+        "name": "采访/发布会"
+      },
+      {
+        "code": "S07",
+        "name": "训练/热身"
+      },
+      {
+        "code": "S08",
+        "name": "场外/生活"
+      },
+      {
+        "code": "S09",
+        "name": "演播室/主持台"
+      },
+      {
+        "code": "S10",
+        "name": "执法"
+      }
+    ],
     "segment_attrs": [],
     "frame_labels": [
-      {"code":"person","name":"人"},{"code":"team_logo","name":"队徽"},
-      {"code":"event_logo","name":"赛事logo"},{"code":"jersey","name":"球衣"},
-      {"code":"equipment","name":"器材"},{"code":"trophy","name":"奖杯"},
-      {"code":"scoreboard","name":"比分牌"}],
+      {
+        "code": "person",
+        "name": "人"
+      },
+      {
+        "code": "team_logo",
+        "name": "队徽"
+      },
+      {
+        "code": "event_logo",
+        "name": "赛事logo"
+      },
+      {
+        "code": "jersey",
+        "name": "球衣"
+      },
+      {
+        "code": "equipment",
+        "name": "器材"
+      },
+      {
+        "code": "trophy",
+        "name": "奖杯"
+      },
+      {
+        "code": "scoreboard",
+        "name": "比分牌"
+      }
+    ],
     "frame_attrs": [
-      {"key":"subject_id","name":"人物编号","type":"text","required":true},
-      {"key":"period","name":"时段","type":"enum","options":["pre","1st","half","2nd","post"],"required":true}]
+      {
+        "key": "subject_id",
+        "name": "人物编号",
+        "type": "text",
+        "required": true
+      },
+      {
+        "key": "period",
+        "name": "时段",
+        "type": "enum",
+        "options": [
+          "pre",
+          "1st",
+          "half",
+          "2nd",
+          "post"
+        ],
+        "required": true
+      },
+      {
+        "key": "yaw",
+        "name": "朝向yaw",
+        "type": "text"
+      },
+      {
+        "key": "occl",
+        "name": "遮挡occl",
+        "type": "enum",
+        "options": [
+          "",
+          "yes",
+          "no"
+        ]
+      },
+      {
+        "key": "occl_part",
+        "name": "遮挡部位",
+        "type": "text"
+      },
+      {
+        "key": "watermark_overlay",
+        "name": "水印覆盖",
+        "type": "text"
+      },
+      {
+        "key": "shot_size",
+        "name": "景别",
+        "type": "enum",
+        "options": [
+          "",
+          "CU",
+          "MS",
+          "WS",
+          "ELS"
+        ]
+      },
+      {
+        "key": "face_px",
+        "name": "脸宽px",
+        "type": "number"
+      },
+      {
+        "key": "usable_face",
+        "name": "脸可用",
+        "type": "enum",
+        "options": [
+          "",
+          "1",
+          "0"
+        ]
+      },
+      {
+        "key": "usable_body",
+        "name": "身体可用",
+        "type": "enum",
+        "options": [
+          "",
+          "1",
+          "0"
+        ]
+      },
+      {
+        "key": "action_primary",
+        "name": "主动作",
+        "type": "text"
+      },
+      {
+        "key": "action_secondary",
+        "name": "次动作",
+        "type": "text"
+      },
+      {
+        "key": "face_x1",
+        "name": "脸框x1",
+        "type": "number"
+      },
+      {
+        "key": "face_y1",
+        "name": "脸框y1",
+        "type": "number"
+      },
+      {
+        "key": "face_x2",
+        "name": "脸框x2",
+        "type": "number"
+      },
+      {
+        "key": "face_y2",
+        "name": "脸框y2",
+        "type": "number"
+      }
+    ]
   },
   "scoreboard": {
     "name": "比分牌五类",
-    "segment_labels": [{"code":"SEG","name":"片段"}],
+    "segment_labels": [
+      {
+        "code": "SEG",
+        "name": "片段"
+      }
+    ],
     "segment_attrs": [],
     "frame_labels": [
-      {"code":"scoreboard","name":"整牌"},{"code":"participant_name","name":"选手名"},
-      {"code":"historical_score","name":"历史比分"},{"code":"current_period_score","name":"当前局分"},
-      {"code":"current_point_score","name":"当前分"}],
+      {
+        "code": "scoreboard",
+        "name": "整牌"
+      },
+      {
+        "code": "participant_name",
+        "name": "选手名"
+      },
+      {
+        "code": "historical_score",
+        "name": "历史比分"
+      },
+      {
+        "code": "current_period_score",
+        "name": "当前局分"
+      },
+      {
+        "code": "current_point_score",
+        "name": "当前分"
+      }
+    ],
     "frame_attrs": []
   }
 }
