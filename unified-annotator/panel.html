@@ -128,14 +128,15 @@ $('cv').onwheel=e=>{e.preventDefault();const p=pos(e);
 $('cv').ondblclick=e=>{if(draft&&(tool=='polygon'||tool=='line')){
  if(draft.points.length>=(tool=='polygon'?3:2))annos.push(draft);draft=null;draw();}};
 $('cv').onmousedown=e=>{const p=pos(e);
- if(tool!='rect'){const nx=p.x/img.width,ny=p.y/img.height;
-  if(tool=='point'){annos.push({type:'point',points:[[nx,ny]],label:$('label').value});}
-  else if(tool=='text'){const t=prompt('批注文字');if(t)annos.push({type:'text',points:[[nx,ny]],text:t});}
-  else if(tool=='arrow'){draft={type:'arrow',points:[[nx,ny],[nx,ny]]};drag={mode:'arrow'};}
-  else{if(!draft)draft={type:tool,points:[],label:$('label').value};
-   draft.points.push([nx,ny]);}
-  draw();return;}
  if(e.altKey||e.button==1){drag={mode:'pan',cx:p.cx,cy:p.cy,ox,oy};return;}
+ if(tool!='rect'){const nx=Math.min(1,Math.max(0,p.x/img.width)),ny=Math.min(1,Math.max(0,p.y/img.height));
+  if(tool=='point'){annos.push({type:'point',points:[[nx,ny]],label:$('label').value});}
+  else if(tool=='text'){const t=prompt('批注文字');if(t)annos.push({type:'text',points:[[nx,ny]],text:t,label:$('label').value});}
+  else if(tool=='arrow'){draft={type:'arrow',points:[[nx,ny],[nx,ny]],label:$('label').value};drag={mode:'arrow'};}
+  else{if(!draft)draft={type:tool,points:[],label:$('label').value};
+   const last=draft.points[draft.points.length-1];
+   if(!last||Math.abs(last[0]-nx)>0.002||Math.abs(last[1]-ny)>0.002)draft.points.push([nx,ny]);}
+  draw();return;}
  for(let i=boxes.length-1;i>=0;i--){const b=boxes[i];
   const x1=b.x1*img.width,y1=b.y1*img.height,x2=b.x2*img.width,y2=b.y2*img.height;
   if(p.x>=x1&&p.x<=x2&&p.y>=y1&&p.y<=y2){selBox=i;$('label').value=b.label;
@@ -143,7 +144,7 @@ $('cv').onmousedown=e=>{const p=pos(e);
    draw();return;}}
  selBox=-1;drag={mode:'new',x:p.x,y:p.y,w:0,h:0};draw();};
 $('cv').onmousemove=e=>{if(!drag)return;const p=pos(e);
- if(drag.mode=='arrow'){draft.points[1]=[p.x/img.width,p.y/img.height];draw();return;}
+ if(drag.mode=='arrow'){draft.points[1]=[Math.min(1,Math.max(0,p.x/img.width)),Math.min(1,Math.max(0,p.y/img.height))];draw();return;}
  if(drag.mode=='pan'){ox=drag.ox+(p.cx-drag.cx);oy=drag.oy+(p.cy-drag.cy);}
  else if(drag.mode=='new'){drag.w=p.x-drag.x;drag.h=p.y-drag.y;}
  else if(drag.mode=='move'){const b=boxes[selBox],o=drag.orig;
@@ -155,11 +156,14 @@ $('cv').onmousemove=e=>{if(!drag)return;const p=pos(e);
   b.y2=Math.min(1,Math.max(b.y1+0.01,p.y/img.height));}
  draw();};
 $('cv').onmouseup=e=>{if(!drag)return;
- if(drag.mode=='arrow'){annos.push(draft);draft=null;drag=null;draw();return;}
+ if(drag.mode=='arrow'){const[a,b]=draft.points;
+   if(Math.hypot(b[0]-a[0],b[1]-a[1])>0.01)annos.push(draft);
+   draft=null;drag=null;draw();return;}
  if(drag.mode=='new'&&Math.abs(drag.w)>8/scale&&Math.abs(drag.h)>8/scale){
+  const cl=v=>Math.min(1,Math.max(0,v));
   boxes.push({label:$('label').value,
-   x1:Math.min(drag.x,drag.x+drag.w)/img.width,y1:Math.min(drag.y,drag.y+drag.h)/img.height,
-   x2:Math.max(drag.x,drag.x+drag.w)/img.width,y2:Math.max(drag.y,drag.y+drag.h)/img.height,attrs:{}});
+   x1:cl(Math.min(drag.x,drag.x+drag.w)/img.width),y1:cl(Math.min(drag.y,drag.y+drag.h)/img.height),
+   x2:cl(Math.max(drag.x,drag.x+drag.w)/img.width),y2:cl(Math.max(drag.y,drag.y+drag.h)/img.height),attrs:{}});
   selBox=boxes.length-1;}
  drag=null;draw();};
 $('label').onchange=e=>{if(selBox>=0){boxes[selBox].label=e.target.value;draw();}};
@@ -169,9 +173,13 @@ function sharpOf(){try{const c=document.createElement('canvas');
  const d=x.getImageData(0,0,c.width,c.height).data;let s=0,n=0;
  for(let i=4;i<d.length-4;i+=16){const g=d[i],l=d[i-4]+d[i+4]-2*g;s+=l*l;n++;}
  return Math.round(s/n);}catch(e){return '';}}
-async function saveFrame(){const attrs={};cfg.frame_attrs.forEach(a=>attrs[a.key]=$('at_'+a.key).value);
+async function saveFrame(){
+ if(draft&&(draft.type=='polygon'||draft.type=='line')){
+  if(draft.points.length>=(draft.type=='polygon'?3:2)){annos.push(draft);draft=null;draw();}
+  else{alert('多边形/折线还没画完（点数不够），双击结束或撤销后再保存');return;}}
+ const attrs={};cfg.frame_attrs.forEach(a=>attrs[a.key]=$('at_'+a.key).value);
  const r=await pywebview.api.save_frame(curMs,boxes,attrs,img.src,img.width,img.height,sharpOf(),annos);
- $('finfo').textContent=r.error||`已保存 ${r.file}，${boxes.length} 框，累计 ${r.count} 帧`;}
+ $('finfo').textContent=r.error||`已保存 ${r.file}，${boxes.length} 框，${annos.length} 批注，累计 ${r.count} 帧`;}
 async function saveMatch(){await pywebview.api.set_match({
  league_code:$('m_league').value,season_code:$('m_season').value,
  stage_code:$('m_stage').value||'REG',round_no:$('m_round').value,

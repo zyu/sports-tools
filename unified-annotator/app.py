@@ -121,7 +121,11 @@ class Api:
                 "review.csv": core.build_review_csv(self.reviews)}
             for name, content in files.items():
                 open(os.path.join(WORK, name), "w", encoding="utf-8").write(content)
-            return "六份已导出到 workspace/：" + "、".join(files)
+            open(os.path.join(WORK, "annotations.json"), "w", encoding="utf-8").write(json.dumps(
+                {"source_id": sid, "site": self.site, "preset": self.cfg["preset"],
+                 "segments": self.marker.segments, "frames": self.frames},
+                ensure_ascii=False, indent=2))
+            return "六份 CSV + annotations.json 已导出到 workspace/：" + "、".join(files) + "、annotations.json"
         open(os.path.join(WORK, "annotations.json"), "w", encoding="utf-8").write(json.dumps(
             {"source_id": sid, "site": self.site, "preset": self.cfg["preset"],
              "segments": self.marker.segments, "frames": self.frames},
