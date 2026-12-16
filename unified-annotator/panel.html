@@ -5,7 +5,7 @@ button{cursor:pointer} .row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
 #segs{max-height:220px;overflow:auto} .seg{padding:4px;border-bottom:1px solid #232a52;cursor:pointer}
 .seg.sel{background:#23855a} canvas{max-width:100%;background:#000}
 .tab{padding:6px 14px;border:1px solid #39427a;border-radius:6px 6px 0 0;cursor:pointer}
-.tab.on{background:#23855a} .muted{color:#8b96c9;font-size:12px}
+.tab.on,.tool.on{background:#23855a} .muted{color:#8b96c9;font-size:12px}
 </style>
 <div class="row"><input id="url" style="flex:1" placeholder="粘贴咪咕/腾讯 URL 回车">
 <select id="preset"></select></div>
@@ -36,7 +36,17 @@ button{cursor:pointer} .row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
 <div id="paneFrame" style="display:none">
  <div class="row"><select id="label"></select>
  <button onclick="capture()">截当前帧 (C)</button></div>
- <canvas id="cv" width="640" height="360"></canvas>
+ <div class="row" id="tools">
+ <button data-tool="rect" class="tool on">矩形框</button>
+ <button data-tool="polygon" class="tool">多边形</button>
+ <button data-tool="point" class="tool">点</button>
+ <button data-tool="line" class="tool">折线</button>
+ <button data-tool="arrow" class="tool">箭头</button>
+ <button data-tool="text" class="tool">文字批注</button>
+ <button onclick="undoAnno()">撤销批注</button>
+ <button onclick="clearAnno()">清空批注</button></div>
+<canvas id="cv" width="640" height="360"></canvas>
+<div class="muted">多边形/折线：逐点点击，双击结束 · 点/文字：单击落点 · 箭头：拖动</div>
  <div id="attrs"></div>
  <div class="row"><button onclick="saveFrame()">保存本帧</button>
  <button onclick="exp('images')">导出 images.csv</button>
@@ -45,7 +55,7 @@ button{cursor:pointer} .row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
 </div>
 <script>
 let cfg=null, selSeg=-1, boxes=[], selBox=-1, img=new Image(), drag=null, curMs=null;
-let scale=1, ox=0, oy=0;
+let scale=1, ox=0, oy=0, tool='rect', annos=[], draft=null;
 const $=id=>document.getElementById(id);
 async function init(){
   const d=await pywebview.api.init(); cfg=d.cfg;
@@ -83,7 +93,7 @@ async function seekSeg(){if(selSeg<0)return alert('先点选一段');
 async function delSeg(){renderSegs(await pywebview.api.del_seg(selSeg));selSeg=-1;}
 async function capture(){const r=await pywebview.api.capture();
  if(r.error){alert(r.error);return;}
- curMs=r.current_ms; boxes=[]; selBox=-1; scale=1; ox=0; oy=0;
+ curMs=r.current_ms; boxes=[]; annos=[]; draft=null; selBox=-1; scale=1; ox=0; oy=0;
  img.onload=()=>{const cv=$('cv');cv.width=img.width;cv.height=img.height;draw();};
  img.src=r.data_url; tab(1);
  $('finfo').textContent=`已截帧 @ ${(curMs/1000).toFixed(2)}s${r.black?'（黑帧截图兜底）':''}`;}
@@ -96,6 +106,17 @@ function draw(){const cv=$('cv'),ctx=cv.getContext('2d');
   ctx.fillText(b.label,b.x1*img.width+2,b.y1*img.height-4/scale);
   if(i==selBox){ctx.fillStyle='#ff8c42';
    ctx.fillRect(b.x2*img.width-5/scale,b.y2*img.height-5/scale,10/scale,10/scale);}});
+ annos.concat(draft?[draft]:[]).forEach(a=>{ctx.strokeStyle='#ffd166';ctx.fillStyle='#ffd166';
+  ctx.lineWidth=2/scale;const P=a.points.map(q=>[q[0]*img.width,q[1]*img.height]);
+  if(a.type=='point'){ctx.beginPath();ctx.arc(P[0][0],P[0][1],5/scale,0,7);ctx.fill();}
+  else if(a.type=='text'){ctx.font=`${16/scale}px system-ui`;ctx.fillText(a.text,P[0][0],P[0][1]);}
+  else{ctx.beginPath();P.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
+   if(a.type=='polygon')ctx.closePath();ctx.stroke();
+   if(a.type=='arrow'&&P.length>1){const[ex,ey]=P[P.length-1],[sx,sy]=P[0];
+    const ang=Math.atan2(ey-sy,ex-sx),L=14/scale;
+    ctx.beginPath();ctx.moveTo(ex,ey);
+    ctx.lineTo(ex-L*Math.cos(ang-.45),ey-L*Math.sin(ang-.45));
+    ctx.moveTo(ex,ey);ctx.lineTo(ex-L*Math.cos(ang+.45),ey-L*Math.sin(ang+.45));ctx.stroke();}}});
  if(drag&&drag.mode=='new'){ctx.strokeStyle='#ff8c42';ctx.lineWidth=1/scale;ctx.setLineDash([4/scale]);
   ctx.strokeRect(drag.x,drag.y,drag.w,drag.h);ctx.setLineDash([]);}}
 function pos(e){const r=$('cv').getBoundingClientRect();
@@ -104,7 +125,16 @@ function pos(e){const r=$('cv').getBoundingClientRect();
 $('cv').onwheel=e=>{e.preventDefault();const p=pos(e);
  const f=e.deltaY<0?1.15:1/1.15, ns=Math.min(8,Math.max(0.2,scale*f));
  ox=p.cx-(p.cx-ox)*ns/scale; oy=p.cy-(p.cy-oy)*ns/scale; scale=ns; draw();};
+$('cv').ondblclick=e=>{if(draft&&(tool=='polygon'||tool=='line')){
+ if(draft.points.length>=(tool=='polygon'?3:2))annos.push(draft);draft=null;draw();}};
 $('cv').onmousedown=e=>{const p=pos(e);
+ if(tool!='rect'){const nx=p.x/img.width,ny=p.y/img.height;
+  if(tool=='point'){annos.push({type:'point',points:[[nx,ny]],label:$('label').value});}
+  else if(tool=='text'){const t=prompt('批注文字');if(t)annos.push({type:'text',points:[[nx,ny]],text:t});}
+  else if(tool=='arrow'){draft={type:'arrow',points:[[nx,ny],[nx,ny]]};drag={mode:'arrow'};}
+  else{if(!draft)draft={type:tool,points:[],label:$('label').value};
+   draft.points.push([nx,ny]);}
+  draw();return;}
  if(e.altKey||e.button==1){drag={mode:'pan',cx:p.cx,cy:p.cy,ox,oy};return;}
  for(let i=boxes.length-1;i>=0;i--){const b=boxes[i];
   const x1=b.x1*img.width,y1=b.y1*img.height,x2=b.x2*img.width,y2=b.y2*img.height;
@@ -113,6 +143,7 @@ $('cv').onmousedown=e=>{const p=pos(e);
    draw();return;}}
  selBox=-1;drag={mode:'new',x:p.x,y:p.y,w:0,h:0};draw();};
 $('cv').onmousemove=e=>{if(!drag)return;const p=pos(e);
+ if(drag.mode=='arrow'){draft.points[1]=[p.x/img.width,p.y/img.height];draw();return;}
  if(drag.mode=='pan'){ox=drag.ox+(p.cx-drag.cx);oy=drag.oy+(p.cy-drag.cy);}
  else if(drag.mode=='new'){drag.w=p.x-drag.x;drag.h=p.y-drag.y;}
  else if(drag.mode=='move'){const b=boxes[selBox],o=drag.orig;
@@ -124,6 +155,7 @@ $('cv').onmousemove=e=>{if(!drag)return;const p=pos(e);
   b.y2=Math.min(1,Math.max(b.y1+0.01,p.y/img.height));}
  draw();};
 $('cv').onmouseup=e=>{if(!drag)return;
+ if(drag.mode=='arrow'){annos.push(draft);draft=null;drag=null;draw();return;}
  if(drag.mode=='new'&&Math.abs(drag.w)>8/scale&&Math.abs(drag.h)>8/scale){
   boxes.push({label:$('label').value,
    x1:Math.min(drag.x,drag.x+drag.w)/img.width,y1:Math.min(drag.y,drag.y+drag.h)/img.height,
@@ -138,7 +170,7 @@ function sharpOf(){try{const c=document.createElement('canvas');
  for(let i=4;i<d.length-4;i+=16){const g=d[i],l=d[i-4]+d[i+4]-2*g;s+=l*l;n++;}
  return Math.round(s/n);}catch(e){return '';}}
 async function saveFrame(){const attrs={};cfg.frame_attrs.forEach(a=>attrs[a.key]=$('at_'+a.key).value);
- const r=await pywebview.api.save_frame(curMs,boxes,attrs,img.src,img.width,img.height,sharpOf());
+ const r=await pywebview.api.save_frame(curMs,boxes,attrs,img.src,img.width,img.height,sharpOf(),annos);
  $('finfo').textContent=r.error||`已保存 ${r.file}，${boxes.length} 框，累计 ${r.count} 帧`;}
 async function saveMatch(){await pywebview.api.set_match({
  league_code:$('m_league').value,season_code:$('m_season').value,
@@ -147,6 +179,11 @@ async function saveMatch(){await pywebview.api.set_match({
  away_code:$('m_away').value,match_seq:parseInt($('m_seq').value)||1});
  $('status').textContent='比赛上下文已保存';}
 async function exp(kind){const r=await pywebview.api.export(kind);alert(r);}
+document.querySelectorAll('.tool').forEach(b=>b.onclick=()=>{
+ tool=b.dataset.tool;draft=null;
+ document.querySelectorAll('.tool').forEach(x=>x.className='tool'+(x==b?' on':''));draw();});
+function undoAnno(){annos.pop();draft=null;draw();}
+function clearAnno(){annos=[];draft=null;draw();}
 document.onkeydown=e=>{if(e.target.tagName=='INPUT'||e.target.tagName=='SELECT')return;
  if((e.key=='Delete'||e.key=='Backspace')&&selBox>=0){boxes.splice(selBox,1);selBox=-1;draw();return;}
  const k=e.key.toLowerCase();if(k=='i')mark('start');if(k=='o')mark('end');if(k=='c')capture();

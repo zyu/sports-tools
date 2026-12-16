@@ -77,7 +77,7 @@ class Api:
         # 黑帧/跨域：整窗截图按 video 矩形裁（pywebview 无截图 API，用 evaluate 提示）
         return {"error": "canvas 抓到黑帧（DRM 保护），请暂停后重试或换非 DRM 场次",
                 "current_ms": d.get("current_ms")}
-    def save_frame(self, ms, boxes, attrs, data_url, width=0, height=0, sharp=''):
+    def save_frame(self, ms, boxes, attrs, data_url, width=0, height=0, sharp='', annos=None):
         missing = core.check_required(attrs, self.cfg["frame_attrs"])
         if missing: return {"error": "必填未填：" + "、".join(missing)}
         for b in boxes: b["attrs"] = dict(attrs)
@@ -85,7 +85,7 @@ class Api:
         with open(os.path.join(WORK, fname), "wb") as f:
             f.write(base64.b64decode(data_url.split(",", 1)[1]))
         self.frames.append({"timestamp_ms": ms, "file_name": fname, "boxes": boxes,
-                            "width": width, "height": height, "sharp": sharp})
+                            "width": width, "height": height, "sharp": sharp, "annos": annos or []})
         self._save()
         return {"file": fname, "count": len(self.frames)}
     def set_match(self, match):
