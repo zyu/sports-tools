@@ -50,6 +50,22 @@ class Api:
         pend = ({"ms": self.marker.pending, "scene": self.marker.scene}
                 if self.marker.pending is not None else None)
         return {"segments": self.marker.segments, "pending": pend}
+    def edit_seg(self, i, start_ms, end_ms, scene):
+        if not (0 <= i < len(self.marker.segments)):
+            return {"error": "段不存在", "segments": self.marker.segments}
+        if end_ms <= start_ms:
+            return {"error": "结束不晚于开始", "segments": self.marker.segments}
+        self.marker.segments[i].update(
+            {"start_ms": start_ms, "end_ms": end_ms, "scene_code": scene})
+        self.marker.segments.sort(key=lambda s: s["start_ms"]); self._save()
+        return {"segments": self.marker.segments}
+    def seek(self, ms):
+        try: self.video.evaluate_js(
+            f"(()=>{{const v=[...document.querySelectorAll('video')]"
+            f".filter(v=>v.duration>0).sort((a,b)=>b.videoWidth-a.videoWidth)[0];"
+            f"if(v)v.currentTime={ms/1000};}})()")
+        except Exception: pass
+        return True
     def del_seg(self, i):
         if 0 <= i < len(self.marker.segments): self.marker.segments.pop(i); self._save()
         return self.marker.segments

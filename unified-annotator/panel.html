@@ -16,6 +16,10 @@ button{cursor:pointer} .row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
  <button onclick="mark('start')">标记开始 (I)</button>
  <button onclick="mark('end')">标记结束 (O)</button></div>
  <div id="segs"></div>
+ <div class="row"><label>起(s)</label><input id="segStart" size="7">
+ <label>止(s)</label><input id="segEnd" size="7"><select id="segScene"></select>
+ <button onclick="applySeg()">应用修改</button>
+ <button onclick="seekSeg()">跳到段首</button></div>
  <div class="row"><button onclick="delSeg()">删除选中段</button>
  <button onclick="exp('segments')">导出 segments.csv</button></div>
 </div>
@@ -27,10 +31,11 @@ button{cursor:pointer} .row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
  <div class="row"><button onclick="saveFrame()">保存本帧</button>
  <button onclick="exp('images')">导出 images.csv</button>
  <button onclick="exp('json')">导出 annotations.json</button></div>
- <div class="muted" id="finfo">未截帧</div>
+ <div class="muted" id="finfo">未截帧</div><div class="muted">滚轮缩放 · Alt+拖动平移画布 · 点框选中拖动移动 · 右下角缩放 · Delete 删除 · 改类别下拉即改选中框</div>
 </div>
 <script>
-let cfg=null, selSeg=-1, boxes=[], img=new Image(), drag=null, curMs=null;
+let cfg=null, selSeg=-1, boxes=[], selBox=-1, img=new Image(), drag=null, curMs=null;
+let scale=1, ox=0, oy=0;
 const $=id=>document.getElementById(id);
 async function init(){
   const d=await pywebview.api.init(); cfg=d.cfg;
@@ -39,6 +44,7 @@ async function init(){
 }
 function fillLabels(){
   $('scene').innerHTML=cfg.segment_labels.map(l=>`<option value="${l.code}">${l.code} ${l.name}</option>`).join('');
+  $('segScene').innerHTML=$('scene').innerHTML;
   $('label').innerHTML=cfg.frame_labels.map(l=>`<option value="${l.code}">${l.code} ${l.name}</option>`).join('');
   $('attrs').innerHTML=cfg.frame_attrs.map(a=> a.type=='enum'
     ? `<div class="row"><label>${a.name}${a.required?' *':''}</label><select id="at_${a.key}"><option></option>${a.options.map(o=>`<option>${o}</option>`).join('')}</select></div>`
@@ -52,35 +58,75 @@ function tab(i){$('paneSeg').style.display=i?'none':'';$('paneFrame').style.disp
 async function mark(w){const r=await pywebview.api.mark(w,$('scene').value);
  if(r.error)alert(r.error); renderSegs(r.segments,r.pending);}
 function renderSegs(segs,pending){$('segs').innerHTML=segs.map((s,i)=>
- `<div class="seg ${i==selSeg?'sel':''}" onclick="selSeg=${i};renderSegs(window._segs,window._pend)">#${i+1} ${s.scene_code} ${(s.start_ms/1000).toFixed(2)}s → ${(s.end_ms/1000).toFixed(2)}s</div>`).join('')
+ `<div class="seg ${i==selSeg?'sel':''}" onclick="pickSeg(${i})">#${i+1} ${s.scene_code} ${(s.start_ms/1000).toFixed(2)}s → ${(s.end_ms/1000).toFixed(2)}s</div>`).join('')
  +(pending?`<div class="seg">进行中 ${pending.scene} 自 ${(pending.ms/1000).toFixed(2)}s</div>`:'');
  window._segs=segs;window._pend=pending;}
+function pickSeg(i){selSeg=i;const s=window._segs[i];
+ $('segStart').value=(s.start_ms/1000).toFixed(2);$('segEnd').value=(s.end_ms/1000).toFixed(2);
+ $('segScene').value=s.scene_code;renderSegs(window._segs,window._pend);}
+async function applySeg(){if(selSeg<0)return alert('先点选一段');
+ const r=await pywebview.api.edit_seg(selSeg,Math.round($('segStart').value*1000),
+  Math.round($('segEnd').value*1000),$('segScene').value);
+ if(r.error)alert(r.error);renderSegs(r.segments,window._pend);}
+async function seekSeg(){if(selSeg<0)return alert('先点选一段');
+ await pywebview.api.seek(window._segs[selSeg].start_ms);}
 async function delSeg(){renderSegs(await pywebview.api.del_seg(selSeg));selSeg=-1;}
 async function capture(){const r=await pywebview.api.capture();
  if(r.error){alert(r.error);return;}
- curMs=r.current_ms; boxes=[];
+ curMs=r.current_ms; boxes=[]; selBox=-1; scale=1; ox=0; oy=0;
  img.onload=()=>{const cv=$('cv');cv.width=img.width;cv.height=img.height;draw();};
  img.src=r.data_url; tab(1);
  $('finfo').textContent=`已截帧 @ ${(curMs/1000).toFixed(2)}s${r.black?'（黑帧截图兜底）':''}`;}
-function draw(){const ctx=$('cv').getContext('2d');ctx.drawImage(img,0,0);
- boxes.forEach((b,i)=>{ctx.strokeStyle=i==boxes.length-1?'#ff8c42':'#4cc9f0';ctx.lineWidth=2;
- ctx.strokeRect(b.x1*$('cv').width,b.y1*$('cv').height,(b.x2-b.x1)*$('cv').width,(b.y2-b.y1)*$('cv').height);
- ctx.fillStyle='#fff';ctx.fillText(b.label,b.x1*$('cv').width+2,b.y1*$('cv').height-4);});
- if(drag){ctx.strokeStyle='#ff8c42';ctx.setLineDash([4]);ctx.strokeRect(drag.x,drag.y,drag.w,drag.h);ctx.setLineDash([]);}}
+function draw(){const cv=$('cv'),ctx=cv.getContext('2d');
+ ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle='#000';ctx.fillRect(0,0,cv.width,cv.height);
+ ctx.setTransform(scale,0,0,scale,ox,oy);ctx.drawImage(img,0,0);
+ boxes.forEach((b,i)=>{ctx.strokeStyle=i==selBox?'#ff8c42':'#4cc9f0';ctx.lineWidth=2/scale;
+  ctx.strokeRect(b.x1*img.width,b.y1*img.height,(b.x2-b.x1)*img.width,(b.y2-b.y1)*img.height);
+  ctx.fillStyle='#fff';ctx.font=`${14/scale}px system-ui`;
+  ctx.fillText(b.label,b.x1*img.width+2,b.y1*img.height-4/scale);
+  if(i==selBox){ctx.fillStyle='#ff8c42';
+   ctx.fillRect(b.x2*img.width-5/scale,b.y2*img.height-5/scale,10/scale,10/scale);}});
+ if(drag&&drag.mode=='new'){ctx.strokeStyle='#ff8c42';ctx.lineWidth=1/scale;ctx.setLineDash([4/scale]);
+  ctx.strokeRect(drag.x,drag.y,drag.w,drag.h);ctx.setLineDash([]);}}
 function pos(e){const r=$('cv').getBoundingClientRect();
- return {x:(e.clientX-r.left)*$('cv').width/r.width,y:(e.clientY-r.top)*$('cv').height/r.height};}
-$('cv').onmousedown=e=>{drag={...pos(e),w:0,h:0};};
-$('cv').onmousemove=e=>{if(drag){const p=pos(e);drag.w=p.x-drag.x;drag.h=p.y-drag.y;draw();}};
-$('cv').onmouseup=e=>{if(!drag)return;const cv=$('cv');
- if(Math.abs(drag.w)>8&&Math.abs(drag.h)>8)boxes.push({label:$('label').value,
-  x1:Math.min(drag.x,drag.x+drag.w)/cv.width,y1:Math.min(drag.y,drag.y+drag.h)/cv.height,
-  x2:Math.max(drag.x,drag.x+drag.w)/cv.width,y2:Math.max(drag.y,drag.y+drag.h)/cv.height,attrs:{}});
+ const cx=(e.clientX-r.left)*$('cv').width/r.width, cy=(e.clientY-r.top)*$('cv').height/r.height;
+ return {cx,cy,x:(cx-ox)/scale,y:(cy-oy)/scale};}
+$('cv').onwheel=e=>{e.preventDefault();const p=pos(e);
+ const f=e.deltaY<0?1.15:1/1.15, ns=Math.min(8,Math.max(0.2,scale*f));
+ ox=p.cx-(p.cx-ox)*ns/scale; oy=p.cy-(p.cy-oy)*ns/scale; scale=ns; draw();};
+$('cv').onmousedown=e=>{const p=pos(e);
+ if(e.altKey||e.button==1){drag={mode:'pan',cx:p.cx,cy:p.cy,ox,oy};return;}
+ for(let i=boxes.length-1;i>=0;i--){const b=boxes[i];
+  const x1=b.x1*img.width,y1=b.y1*img.height,x2=b.x2*img.width,y2=b.y2*img.height;
+  if(p.x>=x1&&p.x<=x2&&p.y>=y1&&p.y<=y2){selBox=i;$('label').value=b.label;
+   drag={mode:(p.x>x2-14/scale&&p.y>y2-14/scale)?'resize':'move',x:p.x,y:p.y,orig:{...b}};
+   draw();return;}}
+ selBox=-1;drag={mode:'new',x:p.x,y:p.y,w:0,h:0};draw();};
+$('cv').onmousemove=e=>{if(!drag)return;const p=pos(e);
+ if(drag.mode=='pan'){ox=drag.ox+(p.cx-drag.cx);oy=drag.oy+(p.cy-drag.cy);}
+ else if(drag.mode=='new'){drag.w=p.x-drag.x;drag.h=p.y-drag.y;}
+ else if(drag.mode=='move'){const b=boxes[selBox],o=drag.orig;
+  const dx=(p.x-drag.x)/img.width,dy=(p.y-drag.y)/img.height,w=o.x2-o.x1,h=o.y2-o.y1;
+  b.x1=Math.min(Math.max(0,o.x1+dx),1-w);b.y1=Math.min(Math.max(0,o.y1+dy),1-h);
+  b.x2=b.x1+w;b.y2=b.y1+h;}
+ else if(drag.mode=='resize'){const b=boxes[selBox];
+  b.x2=Math.min(1,Math.max(b.x1+0.01,p.x/img.width));
+  b.y2=Math.min(1,Math.max(b.y1+0.01,p.y/img.height));}
+ draw();};
+$('cv').onmouseup=e=>{if(!drag)return;
+ if(drag.mode=='new'&&Math.abs(drag.w)>8/scale&&Math.abs(drag.h)>8/scale){
+  boxes.push({label:$('label').value,
+   x1:Math.min(drag.x,drag.x+drag.w)/img.width,y1:Math.min(drag.y,drag.y+drag.h)/img.height,
+   x2:Math.max(drag.x,drag.x+drag.w)/img.width,y2:Math.max(drag.y,drag.y+drag.h)/img.height,attrs:{}});
+  selBox=boxes.length-1;}
  drag=null;draw();};
+$('label').onchange=e=>{if(selBox>=0){boxes[selBox].label=e.target.value;draw();}};
 async function saveFrame(){const attrs={};cfg.frame_attrs.forEach(a=>attrs[a.key]=$('at_'+a.key).value);
  const r=await pywebview.api.save_frame(curMs,boxes,attrs,img.src);
  $('finfo').textContent=r.error||`已保存 ${r.file}，${boxes.length} 框，累计 ${r.count} 帧`;}
 async function exp(kind){const r=await pywebview.api.export(kind);alert(r);}
-document.onkeydown=e=>{if(e.target.tagName=='INPUT')return;
+document.onkeydown=e=>{if(e.target.tagName=='INPUT'||e.target.tagName=='SELECT')return;
+ if((e.key=='Delete'||e.key=='Backspace')&&selBox>=0){boxes.splice(selBox,1);selBox=-1;draw();return;}
  const k=e.key.toLowerCase();if(k=='i')mark('start');if(k=='o')mark('end');if(k=='c')capture();
  const n=parseInt(k);if(!isNaN(n)){const i=n==0?9:n-1;
   if($('paneSeg').style.display!='none'&&i<cfg.segment_labels.length)$('scene').selectedIndex=i;
