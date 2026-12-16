@@ -17,24 +17,25 @@ class ChromeCDP:
             if os.path.exists(p): return p
         raise RuntimeError("没找到 Chrome，请先安装 Google Chrome")
     def launch(self, url="about:blank"):
-        if self.ws: 
-            self.navigate(url); return
-        # 普通窗口而非 --app：app 模式无标签页，咪咕登录弹窗/跳转会被吞，登不上
+        # 已有 Chrome 在跑（上次没关）：直接复用并导航，不再 spawn 被单例吞掉
+        try:
+            self._refresh_target()
+            if self.ws:
+                self.navigate(url); return
+        except Exception:
+            self.ws = None
         args = [self._chrome_bin(), f"--remote-debugging-port={PORT}",
                 f"--user-data-dir={self.profile_dir}", "--no-first-run",
                 "--window-position=0,0", "--window-size=1050,950", url]
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        ws_url = None
         for _ in range(50):
             try:
-                tabs = json.loads(urllib.request.urlopen(
-                    f"http://127.0.0.1:{PORT}/json", timeout=2).read())
-                pages = [t for t in tabs if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
-                if pages: ws_url = pages[0]["webSocketDebuggerUrl"]; break
+                self._refresh_target()
+                if self.ws: break
             except Exception: pass
             time.sleep(0.3)
-        if not ws_url: raise RuntimeError("Chrome 启动了但 CDP 连不上，检查 19222 端口占用")
-        self._ws_url = None; self._refresh_target()
+        if not self.ws: raise RuntimeError("Chrome 启动了但 CDP 连不上，检查 19222 端口占用")
+        self.navigate(url)  # 强制导航，不依赖启动参数（单例/恢复会话会落在 about:blank）
     def _call(self, method, params=None):
         self._id += 1; mid = self._id
         self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
