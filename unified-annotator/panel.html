@@ -1,0 +1,91 @@
+<!doctype html><meta charset="utf-8"><style>
+body{font:14px system-ui;background:#0f1226;color:#e6ebff;margin:10px}
+input,select,button{background:#1b2145;color:#e6ebff;border:1px solid #39427a;border-radius:6px;padding:6px}
+button{cursor:pointer} .row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
+#segs{max-height:220px;overflow:auto} .seg{padding:4px;border-bottom:1px solid #232a52;cursor:pointer}
+.seg.sel{background:#23855a} canvas{max-width:100%;background:#000}
+.tab{padding:6px 14px;border:1px solid #39427a;border-radius:6px 6px 0 0;cursor:pointer}
+.tab.on{background:#23855a} .muted{color:#8b96c9;font-size:12px}
+</style>
+<div class="row"><input id="url" style="flex:1" placeholder="粘贴咪咕/腾讯 URL 回车">
+<select id="preset"></select></div>
+<div class="muted" id="status">未打开页面</div>
+<div class="row"><span class="tab on" id="tabSeg">切段</span><span class="tab" id="tabFrame">单帧标注</span></div>
+<div id="paneSeg">
+ <div class="row"><select id="scene"></select>
+ <button onclick="mark('start')">标记开始 (I)</button>
+ <button onclick="mark('end')">标记结束 (O)</button></div>
+ <div id="segs"></div>
+ <div class="row"><button onclick="delSeg()">删除选中段</button>
+ <button onclick="exp('segments')">导出 segments.csv</button></div>
+</div>
+<div id="paneFrame" style="display:none">
+ <div class="row"><select id="label"></select>
+ <button onclick="capture()">截当前帧 (C)</button></div>
+ <canvas id="cv" width="640" height="360"></canvas>
+ <div id="attrs"></div>
+ <div class="row"><button onclick="saveFrame()">保存本帧</button>
+ <button onclick="exp('images')">导出 images.csv</button>
+ <button onclick="exp('json')">导出 annotations.json</button></div>
+ <div class="muted" id="finfo">未截帧</div>
+</div>
+<script>
+let cfg=null, selSeg=-1, boxes=[], img=new Image(), drag=null, curMs=null;
+const $=id=>document.getElementById(id);
+async function init(){
+  const d=await pywebview.api.init(); cfg=d.cfg;
+  $('preset').innerHTML=d.presets.map(p=>`<option ${p==cfg.preset?'selected':''}>${p}</option>`).join('');
+  fillLabels(); renderSegs(d.segments);
+}
+function fillLabels(){
+  $('scene').innerHTML=cfg.segment_labels.map(l=>`<option value="${l.code}">${l.code} ${l.name}</option>`).join('');
+  $('label').innerHTML=cfg.frame_labels.map(l=>`<option value="${l.code}">${l.code} ${l.name}</option>`).join('');
+  $('attrs').innerHTML=cfg.frame_attrs.map(a=> a.type=='enum'
+    ? `<div class="row"><label>${a.name}${a.required?' *':''}</label><select id="at_${a.key}"><option></option>${a.options.map(o=>`<option>${o}</option>`).join('')}</select></div>`
+    : `<div class="row"><label>${a.name}${a.required?' *':''}</label><input id="at_${a.key}"></div>`).join('');
+}
+$('preset').onchange=async e=>{cfg=await pywebview.api.switch_preset(e.target.value);fillLabels();};
+$('url').onkeydown=async e=>{if(e.key=='Enter'){$('status').textContent=await pywebview.api.open_url($('url').value);}};
+$('tabSeg').onclick=()=>tab(0); $('tabFrame').onclick=()=>tab(1);
+function tab(i){$('paneSeg').style.display=i?'none':'';$('paneFrame').style.display=i?'':'none';
+ $('tabSeg').className='tab'+(i?'':' on');$('tabFrame').className='tab'+(i?' on':'');}
+async function mark(w){const r=await pywebview.api.mark(w,$('scene').value);
+ if(r.error)alert(r.error); renderSegs(r.segments,r.pending);}
+function renderSegs(segs,pending){$('segs').innerHTML=segs.map((s,i)=>
+ `<div class="seg ${i==selSeg?'sel':''}" onclick="selSeg=${i};renderSegs(window._segs,window._pend)">#${i+1} ${s.scene_code} ${(s.start_ms/1000).toFixed(2)}s → ${(s.end_ms/1000).toFixed(2)}s</div>`).join('')
+ +(pending?`<div class="seg">进行中 ${pending.scene} 自 ${(pending.ms/1000).toFixed(2)}s</div>`:'');
+ window._segs=segs;window._pend=pending;}
+async function delSeg(){renderSegs(await pywebview.api.del_seg(selSeg));selSeg=-1;}
+async function capture(){const r=await pywebview.api.capture();
+ if(r.error){alert(r.error);return;}
+ curMs=r.current_ms; boxes=[];
+ img.onload=()=>{const cv=$('cv');cv.width=img.width;cv.height=img.height;draw();};
+ img.src=r.data_url; tab(1);
+ $('finfo').textContent=`已截帧 @ ${(curMs/1000).toFixed(2)}s${r.black?'（黑帧截图兜底）':''}`;}
+function draw(){const ctx=$('cv').getContext('2d');ctx.drawImage(img,0,0);
+ boxes.forEach((b,i)=>{ctx.strokeStyle=i==boxes.length-1?'#ff8c42':'#4cc9f0';ctx.lineWidth=2;
+ ctx.strokeRect(b.x1*$('cv').width,b.y1*$('cv').height,(b.x2-b.x1)*$('cv').width,(b.y2-b.y1)*$('cv').height);
+ ctx.fillStyle='#fff';ctx.fillText(b.label,b.x1*$('cv').width+2,b.y1*$('cv').height-4);});
+ if(drag){ctx.strokeStyle='#ff8c42';ctx.setLineDash([4]);ctx.strokeRect(drag.x,drag.y,drag.w,drag.h);ctx.setLineDash([]);}}
+function pos(e){const r=$('cv').getBoundingClientRect();
+ return {x:(e.clientX-r.left)*$('cv').width/r.width,y:(e.clientY-r.top)*$('cv').height/r.height};}
+$('cv').onmousedown=e=>{drag={...pos(e),w:0,h:0};};
+$('cv').onmousemove=e=>{if(drag){const p=pos(e);drag.w=p.x-drag.x;drag.h=p.y-drag.y;draw();}};
+$('cv').onmouseup=e=>{if(!drag)return;const cv=$('cv');
+ if(Math.abs(drag.w)>8&&Math.abs(drag.h)>8)boxes.push({label:$('label').value,
+  x1:Math.min(drag.x,drag.x+drag.w)/cv.width,y1:Math.min(drag.y,drag.y+drag.h)/cv.height,
+  x2:Math.max(drag.x,drag.x+drag.w)/cv.width,y2:Math.max(drag.y,drag.y+drag.h)/cv.height,attrs:{}});
+ drag=null;draw();};
+async function saveFrame(){const attrs={};cfg.frame_attrs.forEach(a=>attrs[a.key]=$('at_'+a.key).value);
+ const r=await pywebview.api.save_frame(curMs,boxes,attrs,img.src);
+ $('finfo').textContent=r.error||`已保存 ${r.file}，${boxes.length} 框，累计 ${r.count} 帧`;}
+async function exp(kind){const r=await pywebview.api.export(kind);alert(r);}
+document.onkeydown=e=>{if(e.target.tagName=='INPUT')return;
+ const k=e.key.toLowerCase();if(k=='i')mark('start');if(k=='o')mark('end');if(k=='c')capture();
+ const n=parseInt(k);if(!isNaN(n)){const i=n==0?9:n-1;
+  if($('paneSeg').style.display!='none'&&i<cfg.segment_labels.length)$('scene').selectedIndex=i;
+  if($('paneFrame').style.display!='none'&&i<cfg.frame_labels.length)$('label').selectedIndex=i;}};
+setInterval(async()=>{const s=await pywebview.api.probe();
+ if(s)$('status').textContent=s;},700);
+window.addEventListener('pywebviewready',init);
+</script>

@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""统一标注台（pywebview 版，跨平台）：视频窗口 + 面板窗口。
+Mac=WKWebView / Windows=WebView2 / Linux=WebKitGTK，同一份代码。
+pip install pywebview && python3 app.py"""
+import base64, json, os, platform, sys
+import webview
+import core
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WORK = os.path.join(HERE, "workspace"); os.makedirs(WORK, exist_ok=True)
+UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+      "(KHTML, like Gecko) Version/17.4 Safari/605.1.15") if platform.system() == "Darwin" else None
+
+class Api:
+    def __init__(self):
+        self.cfg = core.load_config(); self.site = "generic"; self.source_id = ""
+        self.marker = core.Marker(); self.frames = []; self.video = None
+    def init(self):
+        return {"cfg": self.cfg, "presets": list(core.load_presets().keys()),
+                "segments": self.marker.segments}
+    def switch_preset(self, name):
+        with open(os.path.join(HERE, "config.json"), "w", encoding="utf-8") as f:
+            json.dump({"preset": name}, f)
+        self.cfg = core.load_config(); return self.cfg
+    def open_url(self, url):
+        if not url.startswith("http"): url = "https://" + url
+        self.site, self.source_id = core.detect_site(url)
+        self._restore()
+        self.video.load_url(url)
+        return f"{self.site} · {self.source_id or 'source_id 待填'} · 加载中，登录后播放"
+    def _probe(self):
+        try: return json.loads(self.video.evaluate_js(core.probe_js(self.site)) or "{}")
+        except Exception: return {}
+    def probe(self):
+        d = self._probe()
+        if d.get("ok"):
+            return (f"{self.site} · {self.source_id} · {d['current_ms']/1000:.2f}s / "
+                    f"{d['duration_ms']/1000:.0f}s" + (" ⏸" if d["paused"] else ""))
+        return None
+    def mark(self, which, scene):
+        d = self._probe()
+        if not d.get("ok"): return {"error": "还没探测到正片：确认视频已打开并播放",
+                                    "segments": self.marker.segments}
+        try:
+            if which == "start": self.marker.start(d["current_ms"], scene)
+            else: self.marker.end(d["current_ms"], scene)
+        except ValueError as e:
+            return {"error": str(e), "segments": self.marker.segments}
+        self._save()
+        pend = ({"ms": self.marker.pending, "scene": self.marker.scene}
+                if self.marker.pending is not None else None)
+        return {"segments": self.marker.segments, "pending": pend}
+    def del_seg(self, i):
+        if 0 <= i < len(self.marker.segments): self.marker.segments.pop(i); self._save()
+        return self.marker.segments
+    def capture(self):
+        try: d = json.loads(self.video.evaluate_js(core.capture_js(self.site)) or "{}")
+        except Exception as e: return {"error": f"截帧失败：{e}"}
+        if d.get("ok") and not d.get("black") and d.get("data_url"): return d
+        # 黑帧/跨域：整窗截图按 video 矩形裁（pywebview 无截图 API，用 evaluate 提示）
+        return {"error": "canvas 抓到黑帧（DRM 保护），请暂停后重试或换非 DRM 场次",
+                "current_ms": d.get("current_ms")}
+    def save_frame(self, ms, boxes, attrs, data_url):
+        missing = core.check_required(attrs, self.cfg["frame_attrs"])
+        if missing: return {"error": "必填未填：" + "、".join(missing)}
+        for b in boxes: b["attrs"] = dict(attrs)
+        fname = f"{self.source_id or 'frame'}_t{ms}.jpg"
+        with open(os.path.join(WORK, fname), "wb") as f:
+            f.write(base64.b64decode(data_url.split(",", 1)[1]))
+        self.frames.append({"timestamp_ms": ms, "file_name": fname, "boxes": boxes})
+        self._save()
+        return {"file": fname, "count": len(self.frames)}
+    def export(self, kind):
+        sid = self.source_id or "src_unknown"
+        if kind == "segments":
+            self.marker.finish(self._probe().get("current_ms"))
+            if not self.marker.segments: return "暂无段"
+            path = os.path.join(WORK, "segments.csv")
+            open(path, "w", encoding="utf-8").write(
+                core.build_segments_csv(sid, self.marker.segments))
+            issues = core.validate_segments(self.marker.segments, self.cfg)
+            return f"已导出 {len(self.marker.segments)} 段到 workspace/segments.csv；校验：" + \
+                   ("；".join(issues) if issues else "通过")
+        if kind == "images":
+            if not self.frames: return "暂无已保存帧"
+            open(os.path.join(WORK, "images.csv"), "w", encoding="utf-8").write(
+                core.build_images_csv(sid, self.frames, self.cfg))
+            return f"已导出 {len(self.frames)} 帧到 workspace/images.csv"
+        open(os.path.join(WORK, "annotations.json"), "w", encoding="utf-8").write(json.dumps(
+            {"source_id": sid, "site": self.site, "preset": self.cfg["preset"],
+             "segments": self.marker.segments, "frames": self.frames},
+            ensure_ascii=False, indent=2))
+        return "已导出 workspace/annotations.json"
+    def _state_path(self):
+        return os.path.join(WORK, f"state_{self.source_id}.json") if self.source_id else None
+    def _save(self):
+        p = self._state_path()
+        if p: json.dump({"segments": self.marker.segments, "frames": self.frames},
+                        open(p, "w", encoding="utf-8"), ensure_ascii=False)
+    def _restore(self):
+        p = self._state_path()
+        if p and os.path.exists(p):
+            d = json.load(open(p, encoding="utf-8"))
+            self.marker.segments, self.frames = d.get("segments", []), d.get("frames", [])
+
+if __name__ == "__main__":
+    api = Api()
+    api.video = webview.create_window("视频（咪咕/腾讯）", "about:blank",
+                                      width=1050, height=900, x=0, y=0)
+    panel = webview.create_window("统一标注台", html=open(
+        os.path.join(HERE, "panel.html"), encoding="utf-8").read(),
+        js_api=api, width=520, height=900, x=1060, y=0)
+    webview.start(user_agent=UA, private_mode=False,
+                  storage_path=os.path.join(WORK, "webview-profile"))
