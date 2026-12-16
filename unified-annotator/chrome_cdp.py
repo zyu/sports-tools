@@ -19,9 +19,10 @@ class ChromeCDP:
     def launch(self, url="about:blank"):
         if self.ws: 
             self.navigate(url); return
+        # 普通窗口而非 --app：app 模式无标签页，咪咕登录弹窗/跳转会被吞，登不上
         args = [self._chrome_bin(), f"--remote-debugging-port={PORT}",
                 f"--user-data-dir={self.profile_dir}", "--no-first-run",
-                "--window-position=0,0", "--window-size=1050,950", f"--app={url}"]
+                "--window-position=0,0", "--window-size=1050,950", url]
         self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         ws_url = None
         for _ in range(50):
@@ -33,9 +34,7 @@ class ChromeCDP:
             except Exception: pass
             time.sleep(0.3)
         if not ws_url: raise RuntimeError("Chrome 启动了但 CDP 连不上，检查 19222 端口占用")
-        import websocket  # websocket-client
-        self.ws = websocket.create_connection(ws_url, timeout=10)
-        self._call("Page.enable"); self._call("Runtime.enable")
+        self._ws_url = None; self._refresh_target()
     def _call(self, method, params=None):
         self._id += 1; mid = self._id
         self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
@@ -46,6 +45,7 @@ class ChromeCDP:
                 return msg.get("result", {})
     def navigate(self, url): self._call("Page.navigate", {"url": url})
     def evaluate(self, js):
+        self._refresh_target()
         r = self._call("Runtime.evaluate",
                        {"expression": js, "returnByValue": True, "awaitPromise": True})
         if "exceptionDetails" in r: raise RuntimeError(str(r["exceptionDetails"])[:300])
@@ -55,5 +55,23 @@ class ChromeCDP:
             "clip": {"x": rect["x"], "y": rect["y"], "width": rect["w"],
                      "height": rect["h"], "scale": 1}})
         return r["data"]  # base64
+    def _refresh_target(self):
+        """跟随当前视频标签页：登录跳转/新开标签后自动重连到咪咕/腾讯页。"""
+        try:
+            tabs = json.loads(urllib.request.urlopen(
+                f"http://127.0.0.1:{PORT}/json", timeout=2).read())
+        except Exception: return
+        pages = [t for t in tabs if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+        if not pages: return
+        pick = next((t for t in pages if "miguvideo.com" in t.get("url","")
+                     or "v.qq.com" in t.get("url","")), pages[0])
+        if pick["webSocketDebuggerUrl"] != getattr(self, "_ws_url", None):
+            import websocket
+            try:
+                if self.ws: self.ws.close()
+            except Exception: pass
+            self.ws = websocket.create_connection(pick["webSocketDebuggerUrl"], timeout=10)
+            self._ws_url = pick["webSocketDebuggerUrl"]
+            self._call("Page.enable"); self._call("Runtime.enable")
     @property
     def alive(self): return self.ws is not None
