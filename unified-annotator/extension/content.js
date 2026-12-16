@@ -1,5 +1,8 @@
 // 桥接：上报正片播放状态给本地面板，执行面板下发的截帧指令
-const API = "http://127.0.0.1:18766";
+function api(path, body) {  // 经 background 转发，content script 直 fetch localhost 会被 PNA 拦
+  return new Promise(res => chrome.runtime.sendMessage(
+    {type: "api", path, body}, r => res(r || {})));
+}
 function bestVideo() {
   const vids = [...document.querySelectorAll("video")].filter(v => v.duration > 0);
   const score = v => { const r = v.getBoundingClientRect();
@@ -18,9 +21,7 @@ async function tick() {
       duration_ms: Math.round(v.duration * 1000), paused: v.paused}
     : {ok: false, url: location.href, videos: document.querySelectorAll("video").length};
   try {
-    const r = await fetch(API + "/state", {method: "POST",
-      headers: {"Content-Type": "application/json"}, body: JSON.stringify(state)});
-    const cmd = await r.json();
+    const cmd = await api("/state", state);
     if (cmd && cmd.action === "capture" && v) {
       let out;
       try {
@@ -40,14 +41,9 @@ async function tick() {
       } catch (e) { out = {ok: false, error: String(e)}; }
       if (out.black || !out.ok) {  // 黑帧/跨域：请 background 截可见区
         chrome.runtime.sendMessage({type: "shot", rect: out.rect, dpr: out.dpr,
-          current_ms: out.current_ms}, resp => {
-            fetch(API + "/capture_result", {method: "POST",
-              headers: {"Content-Type": "application/json"},
-              body: JSON.stringify(resp || out)});
-          });
+          current_ms: out.current_ms}, resp => api("/capture_result", resp || out));
       } else {
-        fetch(API + "/capture_result", {method: "POST",
-          headers: {"Content-Type": "application/json"}, body: JSON.stringify(out)});
+        api("/capture_result", out);
       }
     }
   } catch (e) { /* 面板没开就静默 */ }

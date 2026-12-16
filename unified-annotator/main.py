@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""统一标注台：内嵌 Chromium 开咪咕/腾讯，切段 + 截帧画框，标签走 config.json。
-依赖：pip install PySide6（QtWebEngine 随包）。"""
+"""统一标注台：日常 Chrome + 桥接扩展开咪咕/腾讯，切段 + 截帧画框，标签走 config.json。
+依赖：pip install PySide6。"""
 import base64, json, os, sys
 from PySide6.QtCore import Qt, QTimer, QUrl, QRectF, QPointF, QThread, Signal
 from PySide6.QtGui import QPixmap, QPainter, QPen, QColor, QShortcut, QKeySequence
@@ -118,7 +118,7 @@ class Main(QMainWindow):
                            "3. 面板自动收到播放时间，切段/截帧照常")
         self.view.setAlignment(Qt.AlignCenter)
         # 顶栏
-        self.url_edit = QLineEdit(); self.url_edit.setPlaceholderText("粘贴咪咕/腾讯视频 URL，回车打开（应用内登录播放）")
+        self.url_edit = QLineEdit(); self.url_edit.setPlaceholderText("粘贴咪咕/腾讯视频 URL，回车在 Chrome 打开")
         self.url_edit.returnPressed.connect(self.open_url)
         self.preset_box = QComboBox(); self.preset_box.addItems(list(core.load_presets().keys()))
         self.preset_box.setCurrentText(self.cfg["preset"])
