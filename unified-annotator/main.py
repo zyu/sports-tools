@@ -115,6 +115,11 @@ class Main(QMainWindow):
         profile = QWebEngineProfile("annotator", self)
         profile.setPersistentStoragePath(os.path.join(WORK, "browser-profile"))
         profile.setCachePath(os.path.join(WORK, "browser-cache"))
+        # 咪咕/腾讯按 UA 拦低版本浏览器：QtWebEngine 默认 UA 带 QtWebEngine 标识会被拒，
+        # 换现代 Chrome UA（与本机 Chrome 大版本接近即可）
+        profile.setHttpUserAgent(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
         self.view = QWebEngineView(); self.view.setPage(QWebEnginePage(profile, self.view))
         # 顶栏
         self.url_edit = QLineEdit(); self.url_edit.setPlaceholderText("粘贴咪咕/腾讯视频 URL，回车打开（应用内登录播放）")
