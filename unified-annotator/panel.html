@@ -10,6 +10,16 @@ button{cursor:pointer} .row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
 <div class="row"><input id="url" style="flex:1" placeholder="粘贴咪咕/腾讯 URL 回车">
 <select id="preset"></select></div>
 <div class="muted" id="status">未打开页面</div>
+<div class="row muted">比赛上下文（填一次，六份 CSV 共用）</div>
+<div class="row">
+ <input id="m_league" size="6" placeholder="联赛EPL"><input id="m_season" size="6" placeholder="赛季2526">
+ <input id="m_stage" size="6" placeholder="阶段REG"><input id="m_round" size="5" placeholder="轮次">
+ <input id="m_date" size="11" placeholder="日期2025-08-24"></div>
+<div class="row">
+ <input id="m_home" size="6" placeholder="主队ARS"><input id="m_away" size="6" placeholder="客队LEE">
+ <input id="m_seq" size="5" placeholder="场序1">
+ <button onclick="saveMatch()">保存上下文</button>
+ <button onclick="exp('all')">导出六份 CSV</button></div>
 <div class="row"><span class="tab on" id="tabSeg">切段</span><span class="tab" id="tabFrame">单帧标注</span></div>
 <div id="paneSeg">
  <div class="row"><select id="scene"></select>
@@ -121,9 +131,21 @@ $('cv').onmouseup=e=>{if(!drag)return;
   selBox=boxes.length-1;}
  drag=null;draw();};
 $('label').onchange=e=>{if(selBox>=0){boxes[selBox].label=e.target.value;draw();}};
+function sharpOf(){try{const c=document.createElement('canvas');
+ c.width=Math.min(320,img.width);c.height=Math.round(c.width*img.height/img.width);
+ const x=c.getContext('2d');x.drawImage(img,0,0,c.width,c.height);
+ const d=x.getImageData(0,0,c.width,c.height).data;let s=0,n=0;
+ for(let i=4;i<d.length-4;i+=16){const g=d[i],l=d[i-4]+d[i+4]-2*g;s+=l*l;n++;}
+ return Math.round(s/n);}catch(e){return '';}}
 async function saveFrame(){const attrs={};cfg.frame_attrs.forEach(a=>attrs[a.key]=$('at_'+a.key).value);
- const r=await pywebview.api.save_frame(curMs,boxes,attrs,img.src);
+ const r=await pywebview.api.save_frame(curMs,boxes,attrs,img.src,img.width,img.height,sharpOf());
  $('finfo').textContent=r.error||`已保存 ${r.file}，${boxes.length} 框，累计 ${r.count} 帧`;}
+async function saveMatch(){await pywebview.api.set_match({
+ league_code:$('m_league').value,season_code:$('m_season').value,
+ stage_code:$('m_stage').value||'REG',round_no:$('m_round').value,
+ match_date:$('m_date').value,home_code:$('m_home').value,
+ away_code:$('m_away').value,match_seq:parseInt($('m_seq').value)||1});
+ $('status').textContent='比赛上下文已保存';}
 async function exp(kind){const r=await pywebview.api.export(kind);alert(r);}
 document.onkeydown=e=>{if(e.target.tagName=='INPUT'||e.target.tagName=='SELECT')return;
  if((e.key=='Delete'||e.key=='Backspace')&&selBox>=0){boxes.splice(selBox,1);selBox=-1;draw();return;}

@@ -146,3 +146,91 @@ def build_images_csv(source_id, frames, cfg):
 
 def check_required(attrs, attr_defs):
     return [a["name"] for a in attr_defs if a.get("required") and not str(attrs.get(a["key"], "")).strip()]
+
+# ---- V3.0 六份结果文件全字段导出（对齐 vc 样例表头） ----
+IMAGES_HEADER = ['image_id','file_name','subject_id','league_code','season_code','stage_code',
+ 'round_no','match_date','home_code','away_code','match_seq','period','timestamp_ms','source_id',
+ 'scene_code','object_class','bbox_x1','bbox_y1','bbox_x2','bbox_y2','face_x1','face_y1',
+ 'face_x2','face_y2','yaw','occl','occl_part','watermark_overlay','is_original','width','height',
+ 'shot_size','face_px','sharp','clip_hi','clip_lo','sharp_face','clip_hi_face','clip_lo_face',
+ 'usable_face','usable_body','action_primary','action_secondary']
+MATCHES_HEADER = ['league_code','season_code','stage_code','round_no','match_date','home_code',
+ 'away_code','match_seq','neutral_venue','player_a','player_b','draw_size','court','source_id',
+ 'pool','split']
+SOURCES_HEADER = ['source_id','platform','platform_asset_no','replay_page_url','platform_url',
+ 'index_depth','has_full_replay','lineup_on_page','playable_evidence','resolution','source_level',
+ 'completeness','watermark','use_scope','league_code','season_code','notes']
+SUBJECTS_HEADER = ['subject_id','name_cn','name_en','role','counts_toward_quota','sport',
+ 'league_code','club_code','team_cn','team_en','slot_tier','jersey_no','season_start','season_end',
+ 'roster_source','roster_verified_on','legacy_subject_id','baseline_status','identity_basis',
+ 'identity_status']
+REVIEW_HEADER = ['review_id','image_id','问题类型','裁决','说明','登记人','登记日期']
+
+def _csv(header, rows):
+    out = io.StringIO(); w = csv.writer(out, lineterminator="\n")
+    w.writerow(header)
+    for r in rows: w.writerow([r.get(h, "") for h in header])
+    return "\ufeff" + out.getvalue()
+
+def scene_at(segments, ms):
+    for s in segments:
+        if s["start_ms"] <= ms < s["end_ms"]: return s["scene_code"]
+    return ""
+
+def build_images43_csv(source_id, frames, segments, match):
+    rows = []
+    for fr in frames:
+        for j, b in enumerate(fr["boxes"]):
+            a = b.get("attrs", {})
+            rows.append({
+                "image_id": f"{match.get('league_code','')}_{match.get('season_code','')}_"
+                            f"{match.get('home_code','')}_{match.get('away_code','')}_"
+                            f"m{int(match.get('match_seq') or 1):03d}_t{fr['timestamp_ms']}_s{j+1:02d}",
+                "file_name": fr["file_name"], "subject_id": a.get("subject_id", ""),
+                "league_code": match.get("league_code",""), "season_code": match.get("season_code",""),
+                "stage_code": match.get("stage_code","REG"), "round_no": match.get("round_no",""),
+                "match_date": match.get("match_date",""), "home_code": match.get("home_code",""),
+                "away_code": match.get("away_code",""), "match_seq": match.get("match_seq",1),
+                "period": a.get("period",""), "timestamp_ms": fr["timestamp_ms"],
+                "source_id": source_id, "scene_code": scene_at(segments, fr["timestamp_ms"]),
+                "object_class": b["label"],
+                "bbox_x1": round(b["x1"],4), "bbox_y1": round(b["y1"],4),
+                "bbox_x2": round(b["x2"],4), "bbox_y2": round(b["y2"],4),
+                "face_x1": a.get("face_x1",""), "face_y1": a.get("face_y1",""),
+                "face_x2": a.get("face_x2",""), "face_y2": a.get("face_y2",""),
+                "yaw": a.get("yaw",""), "occl": a.get("occl",""), "occl_part": a.get("occl_part",""),
+                "watermark_overlay": a.get("watermark_overlay","无"), "is_original": "原图",
+                "width": fr.get("width",""), "height": fr.get("height",""),
+                "shot_size": a.get("shot_size",""), "face_px": a.get("face_px",""),
+                "sharp": fr.get("sharp",""), "clip_hi": fr.get("clip_hi",""),
+                "clip_lo": fr.get("clip_lo",""), "sharp_face": a.get("sharp_face",""),
+                "clip_hi_face": a.get("clip_hi_face",""), "clip_lo_face": a.get("clip_lo_face",""),
+                "usable_face": a.get("usable_face",""), "usable_body": a.get("usable_body",""),
+                "action_primary": a.get("action_primary",""),
+                "action_secondary": a.get("action_secondary","—")})
+    return _csv(IMAGES_HEADER, rows)
+
+def build_matches_csv(source_id, match):
+    row = dict(match); row["source_id"] = source_id
+    row.setdefault("neutral_venue", 0); row.setdefault("player_a", "—")
+    row.setdefault("player_b", "—"); row.setdefault("draw_size", "—")
+    row.setdefault("court", "—"); row.setdefault("pool", "train"); row.setdefault("split", "S0")
+    return _csv(MATCHES_HEADER, [row])
+
+def build_sources_csv(source_id, site, url, match):
+    asset = source_id.rsplit("_", 1)[-1] if source_id else ""
+    platform = {"migu": "咪咕", "tencent": "腾讯视频"}.get(site, site)
+    return _csv(SOURCES_HEADER, [{
+        "source_id": source_id, "platform": platform, "platform_asset_no": asset,
+        "replay_page_url": url, "platform_url": url, "index_depth": 1,
+        "has_full_replay": "是", "lineup_on_page": "否",
+        "playable_evidence": "URL+200+时长", "resolution": "", "source_level": "L1",
+        "completeness": "全场", "watermark": "无", "use_scope": "仅内研",
+        "league_code": match.get("league_code",""), "season_code": match.get("season_code",""),
+        "notes": "统一标注台登记"}])
+
+def build_subjects_csv(subjects):
+    return _csv(SUBJECTS_HEADER, subjects)
+
+def build_review_csv(reviews):
+    return _csv(REVIEW_HEADER, reviews)

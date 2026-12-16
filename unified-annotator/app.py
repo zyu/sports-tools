@@ -15,6 +15,7 @@ class Api:
     def __init__(self):
         self.cfg = core.load_config(); self.site = "generic"; self.source_id = ""
         self.marker = core.Marker(); self.frames = []; self.video = None
+        self.match = {}; self.url = ''; self.subjects = []; self.reviews = []
     def init(self):
         return {"cfg": self.cfg, "presets": list(core.load_presets().keys()),
                 "segments": self.marker.segments}
@@ -24,7 +25,7 @@ class Api:
         self.cfg = core.load_config(); return self.cfg
     def open_url(self, url):
         if not url.startswith("http"): url = "https://" + url
-        self.site, self.source_id = core.detect_site(url)
+        self.site, self.source_id = core.detect_site(url); self.url = url
         self._restore()
         self.video.load_url(url)
         return f"{self.site} · {self.source_id or 'source_id 待填'} · 加载中，登录后播放"
@@ -76,16 +77,23 @@ class Api:
         # 黑帧/跨域：整窗截图按 video 矩形裁（pywebview 无截图 API，用 evaluate 提示）
         return {"error": "canvas 抓到黑帧（DRM 保护），请暂停后重试或换非 DRM 场次",
                 "current_ms": d.get("current_ms")}
-    def save_frame(self, ms, boxes, attrs, data_url):
+    def save_frame(self, ms, boxes, attrs, data_url, width=0, height=0, sharp=''):
         missing = core.check_required(attrs, self.cfg["frame_attrs"])
         if missing: return {"error": "必填未填：" + "、".join(missing)}
         for b in boxes: b["attrs"] = dict(attrs)
         fname = f"{self.source_id or 'frame'}_t{ms}.jpg"
         with open(os.path.join(WORK, fname), "wb") as f:
             f.write(base64.b64decode(data_url.split(",", 1)[1]))
-        self.frames.append({"timestamp_ms": ms, "file_name": fname, "boxes": boxes})
+        self.frames.append({"timestamp_ms": ms, "file_name": fname, "boxes": boxes,
+                            "width": width, "height": height, "sharp": sharp})
         self._save()
         return {"file": fname, "count": len(self.frames)}
+    def set_match(self, match):
+        self.match = match; return True
+    def add_subject(self, subj):
+        if subj.get("subject_id") and all(s["subject_id"] != subj["subject_id"] for s in self.subjects):
+            self.subjects.append(subj)
+        return len(self.subjects)
     def export(self, kind):
         sid = self.source_id or "src_unknown"
         if kind == "segments":
@@ -100,8 +108,20 @@ class Api:
         if kind == "images":
             if not self.frames: return "暂无已保存帧"
             open(os.path.join(WORK, "images.csv"), "w", encoding="utf-8").write(
-                core.build_images_csv(sid, self.frames, self.cfg))
-            return f"已导出 {len(self.frames)} 帧到 workspace/images.csv"
+                core.build_images43_csv(sid, self.frames, self.marker.segments, self.match))
+            return f"已导出 {len(self.frames)} 帧（43列）到 workspace/images.csv"
+        if kind == "all":
+            self.marker.finish(self._probe().get("current_ms"))
+            files = {
+                "segments.csv": core.build_segments_csv(sid, self.marker.segments),
+                "images.csv": core.build_images43_csv(sid, self.frames, self.marker.segments, self.match),
+                "matches.csv": core.build_matches_csv(sid, self.match),
+                "sources.csv": core.build_sources_csv(sid, self.site, self.url, self.match),
+                "subjects.csv": core.build_subjects_csv(self.subjects),
+                "review.csv": core.build_review_csv(self.reviews)}
+            for name, content in files.items():
+                open(os.path.join(WORK, name), "w", encoding="utf-8").write(content)
+            return "六份已导出到 workspace/：" + "、".join(files)
         open(os.path.join(WORK, "annotations.json"), "w", encoding="utf-8").write(json.dumps(
             {"source_id": sid, "site": self.site, "preset": self.cfg["preset"],
              "segments": self.marker.segments, "frames": self.frames},
