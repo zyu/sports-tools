@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
     QLineEdit, QPushButton, QLabel, QListWidget, QComboBox, QTabWidget, QFileDialog,
     QMessageBox, QFormLayout, QSplitter, QDoubleSpinBox)
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
+from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineScript
 import core
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -121,6 +121,26 @@ class Main(QMainWindow):
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
         self.view = QWebEngineView(); self.view.setPage(QWebEnginePage(profile, self.view))
+        # JS 侧伪装：咪咕查 navigator.userAgentData 品牌，QtWebEngine 默认暴露 Chromium
+        spoof = QWebEngineScript()
+        spoof.setName("ua-spoof"); spoof.setInjectionPoint(QWebEngineScript.DocumentCreation)
+        spoof.setWorldId(QWebEngineScript.MainWorld); spoof.setRunsOnSubFrames(True)
+        spoof.setSourceCode("""
+          Object.defineProperty(navigator, 'userAgent', {get: () =>
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'});
+          Object.defineProperty(navigator, 'vendor', {get: () => 'Google Inc.'});
+          Object.defineProperty(navigator, 'webdriver', {get: () => false});
+          if (navigator.userAgentData) {
+            const brands = [{brand:'Google Chrome',version:'131'},{brand:'Chromium',version:'131'},{brand:'Not_A Brand',version:'24'}];
+            Object.defineProperty(navigator.userAgentData, 'brands', {get: () => brands});
+            Object.defineProperty(navigator.userAgentData, 'platform', {get: () => 'macOS'});
+            navigator.userAgentData.getHighEntropyValues = () => Promise.resolve({
+              architecture:'arm', bitness:'64', brands, fullVersionList:brands.map(b=>({brand:b.brand,version:b.version+'.0.0.0'})),
+              mobile:false, model:'', platform:'macOS', platformVersion:'14.0.0', uaFullVersion:'131.0.0.0'});
+          }
+        """)
+        profile.scripts().insert(spoof)
+        self.view.loadFinished.connect(lambda ok: self._diagnose() if ok else None)
         # 顶栏
         self.url_edit = QLineEdit(); self.url_edit.setPlaceholderText("粘贴咪咕/腾讯视频 URL，回车打开（应用内登录播放）")
         self.url_edit.returnPressed.connect(self.open_url)
@@ -233,6 +253,24 @@ class Main(QMainWindow):
         self.sid_edit.setText(self.source_id); self._restore_state()
         self.status.setText(f"{self.site} · {self.source_id or 'source_id 待填'}")
         self.view.load(QUrl(url))
+    def _diagnose(self):
+        """页面加载后自检播放能力，结果打到状态栏并存 workspace/diag.txt 供贴回。"""
+        js = """(async () => {
+          const v = document.createElement('video');
+          let eme = 'no';
+          try { await navigator.requestMediaKeySystemAccess('com.widevine.alpha',
+            [{initDataTypes:['cenc'], videoCapabilities:[{contentType:'video/mp4; codecs="avc1.640028"'}]}]);
+            eme = 'widevine-ok'; } catch(e) { eme = 'widevine-no'; }
+          return JSON.stringify({ua: navigator.userAgent,
+            brands: navigator.userAgentData ? navigator.userAgentData.brands : null,
+            h264: v.canPlayType('video/mp4; codecs="avc1.640028"'),
+            hls: v.canPlayType('application/vnd.apple.mpegurl'), eme});
+        })()"""
+        self.view.page().runJavaScript(js, self._on_diag)
+    def _on_diag(self, res):
+        if not res: return
+        with open(os.path.join(WORK, "diag.txt"), "w", encoding="utf-8") as f: f.write(str(res))
+        print("DIAG", res)
     def probe(self):
         if not self.view.url().isValid() or self.view.url().isEmpty(): return
         self.view.page().runJavaScript(core.probe_js(self.site), self._on_probe)
