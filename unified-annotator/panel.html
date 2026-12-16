@@ -47,6 +47,10 @@ button{cursor:pointer} .row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
  <button onclick="clearAnno()">清空批注</button></div>
 <canvas id="cv" width="640" height="360"></canvas>
 <div class="muted">多边形/折线：逐点点击，双击结束 · 点/文字：单击落点 · 箭头：拖动</div>
+<div id="annoList"></div>
+<div class="row"><input id="annoEdit" placeholder="选中批注的标签/文字" style="flex:1">
+<button onclick="applyAnnoEdit()">应用编辑</button>
+<button onclick="delAnno()">删除选中批注</button></div>
  <div id="attrs"></div>
  <div class="row"><button onclick="saveFrame()">保存本帧</button>
  <button onclick="exp('images')">导出 images.csv</button>
@@ -55,7 +59,7 @@ button{cursor:pointer} .row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
 </div>
 <script>
 let cfg=null, selSeg=-1, boxes=[], selBox=-1, img=new Image(), drag=null, curMs=null;
-let scale=1, ox=0, oy=0, tool='rect', annos=[], draft=null;
+let scale=1, ox=0, oy=0, tool='rect', annos=[], draft=null, selAnno=-1;
 const $=id=>document.getElementById(id);
 async function init(){
   const d=await pywebview.api.init(); cfg=d.cfg;
@@ -93,7 +97,7 @@ async function seekSeg(){if(selSeg<0)return alert('先点选一段');
 async function delSeg(){renderSegs(await pywebview.api.del_seg(selSeg));selSeg=-1;}
 async function capture(){const r=await pywebview.api.capture();
  if(r.error){alert(r.error);return;}
- curMs=r.current_ms; boxes=[]; annos=[]; draft=null; selBox=-1; scale=1; ox=0; oy=0;
+ curMs=r.current_ms; boxes=[]; annos=[]; draft=null; selAnno=-1; selBox=-1; renderAnnos(); scale=1; ox=0; oy=0;
  img.onload=()=>{const cv=$('cv');cv.width=img.width;cv.height=img.height;draw();};
  img.src=r.data_url; tab(1);
  $('finfo').textContent=`已截帧 @ ${(curMs/1000).toFixed(2)}s${r.black?'（黑帧截图兜底）':''}`;}
@@ -106,8 +110,9 @@ function draw(){const cv=$('cv'),ctx=cv.getContext('2d');
   ctx.fillText(b.label,b.x1*img.width+2,b.y1*img.height-4/scale);
   if(i==selBox){ctx.fillStyle='#ff8c42';
    ctx.fillRect(b.x2*img.width-5/scale,b.y2*img.height-5/scale,10/scale,10/scale);}});
- annos.concat(draft?[draft]:[]).forEach(a=>{ctx.strokeStyle='#ffd166';ctx.fillStyle='#ffd166';
-  ctx.lineWidth=2/scale;const P=a.points.map(q=>[q[0]*img.width,q[1]*img.height]);
+ annos.concat(draft?[draft]:[]).forEach((a,ai)=>{const sel=ai==selAnno&&ai<annos.length;
+  ctx.strokeStyle=sel?'#ff8c42':'#ffd166';ctx.fillStyle=ctx.strokeStyle;
+  ctx.lineWidth=(sel?3.5:2)/scale;const P=a.points.map(q=>[q[0]*img.width,q[1]*img.height]);
   if(a.type=='point'){ctx.beginPath();ctx.arc(P[0][0],P[0][1],5/scale,0,7);ctx.fill();}
   else if(a.type=='text'){ctx.font=`${16/scale}px system-ui`;ctx.fillText(a.text,P[0][0],P[0][1]);}
   else{ctx.beginPath();P.forEach((q,i)=>i?ctx.lineTo(q[0],q[1]):ctx.moveTo(q[0],q[1]));
@@ -117,6 +122,8 @@ function draw(){const cv=$('cv'),ctx=cv.getContext('2d');
     ctx.beginPath();ctx.moveTo(ex,ey);
     ctx.lineTo(ex-L*Math.cos(ang-.45),ey-L*Math.sin(ang-.45));
     ctx.moveTo(ex,ey);ctx.lineTo(ex-L*Math.cos(ang+.45),ey-L*Math.sin(ang+.45));ctx.stroke();}}});
+ if(selAnno>=0&&annos[selAnno]){ctx.fillStyle='#ff8c42';
+  annos[selAnno].points.forEach(q=>ctx.fillRect(q[0]*img.width-4/scale,q[1]*img.height-4/scale,8/scale,8/scale));}
  if(drag&&drag.mode=='new'){ctx.strokeStyle='#ff8c42';ctx.lineWidth=1/scale;ctx.setLineDash([4/scale]);
   ctx.strokeRect(drag.x,drag.y,drag.w,drag.h);ctx.setLineDash([]);}}
 function pos(e){const r=$('cv').getBoundingClientRect();
@@ -126,8 +133,15 @@ $('cv').onwheel=e=>{e.preventDefault();const p=pos(e);
  const f=e.deltaY<0?1.15:1/1.15, ns=Math.min(8,Math.max(0.2,scale*f));
  ox=p.cx-(p.cx-ox)*ns/scale; oy=p.cy-(p.cy-oy)*ns/scale; scale=ns; draw();};
 $('cv').ondblclick=e=>{if(draft&&(tool=='polygon'||tool=='line')){
- if(draft.points.length>=(tool=='polygon'?3:2))annos.push(draft);draft=null;draw();}};
+ if(draft.points.length>=(tool=='polygon'?3:2))annos.push(draft);draft=null;renderAnnos();draw();}};
 $('cv').onmousedown=e=>{const p=pos(e);
+ if(!e.altKey){const nx=p.x/img.width,ny=p.y/img.height,tol=10/scale/img.width;
+  if(selAnno>=0&&annos[selAnno]){const vi=annos[selAnno].points.findIndex(
+    q=>Math.abs(q[0]-nx)<tol&&Math.abs(q[1]-ny)<tol*img.width/img.height);
+   if(vi>=0){drag={mode:'vertex',vi};return;}}
+  for(let i=annos.length-1;i>=0;i--){const a=annos[i];
+   if(a.points.some(q=>Math.abs(q[0]-nx)<tol*2&&Math.abs(q[1]-ny)<tol*2*img.width/img.height)){
+    pickAnno(i);drag={mode:'annoMove',x:nx,y:ny,orig:a.points.map(q=>[...q])};return;}}}
  if(e.altKey||e.button==1){drag={mode:'pan',cx:p.cx,cy:p.cy,ox,oy};return;}
  if(tool!='rect'){const nx=Math.min(1,Math.max(0,p.x/img.width)),ny=Math.min(1,Math.max(0,p.y/img.height));
   if(tool=='point'){annos.push({type:'point',points:[[nx,ny]],label:$('label').value});}
@@ -190,8 +204,19 @@ async function exp(kind){const r=await pywebview.api.export(kind);alert(r);}
 document.querySelectorAll('.tool').forEach(b=>b.onclick=()=>{
  tool=b.dataset.tool;draft=null;
  document.querySelectorAll('.tool').forEach(x=>x.className='tool'+(x==b?' on':''));draw();});
-function undoAnno(){annos.pop();draft=null;draw();}
-function clearAnno(){annos=[];draft=null;draw();}
+const ANNO_NAME={polygon:'多边形',line:'折线',point:'点',arrow:'箭头',text:'文字'};
+function renderAnnos(){$('annoList').innerHTML=annos.map((a,i)=>
+ `<div class="seg ${i==selAnno?'sel':''}" onclick="pickAnno(${i})">${ANNO_NAME[a.type]||a.type} · ${a.type=='text'?a.text:(a.label||'')} · ${a.points.length}点</div>`).join('');}
+function pickAnno(i){selAnno=i;const a=annos[i];
+ $('annoEdit').value=a.type=='text'?a.text:(a.label||'');renderAnnos();draw();}
+function applyAnnoEdit(){if(selAnno<0)return alert('先在列表点选一条批注');
+ const a=annos[selAnno];
+ if(a.type=='text')a.text=$('annoEdit').value;else a.label=$('annoEdit').value;
+ renderAnnos();draw();}
+function delAnno(){if(selAnno<0)return alert('先在列表点选一条批注');
+ annos.splice(selAnno,1);selAnno=-1;renderAnnos();draw();}
+function undoAnno(){annos.pop();selAnno=-1;draft=null;renderAnnos();draw();}
+function clearAnno(){annos=[];selAnno=-1;draft=null;renderAnnos();draw();}
 document.onkeydown=e=>{if(e.target.tagName=='INPUT'||e.target.tagName=='SELECT')return;
  if((e.key=='Delete'||e.key=='Backspace')&&selBox>=0){boxes.splice(selBox,1);selBox=-1;draw();return;}
  const k=e.key.toLowerCase();if(k=='i')mark('start');if(k=='o')mark('end');if(k=='c')capture();
