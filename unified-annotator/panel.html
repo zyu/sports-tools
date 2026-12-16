@@ -45,7 +45,11 @@ button{cursor:pointer} .row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
  <button data-tool="text" class="tool">文字批注</button>
  <button onclick="undoAnno()">撤销批注</button>
  <button onclick="clearAnno()">清空批注</button></div>
-<canvas id="cv" width="640" height="360"></canvas>
+<div class="row"><button onclick="fitCanvas()">适应面板宽度</button>
+<button onclick="origCanvas()">原始大小</button>
+<span class="muted">拖画布右下角改大小</span></div>
+<div id="cvWrap" style="resize:both;overflow:hidden;width:100%;height:360px;border:1px solid #39427a">
+<canvas id="cv" width="640" height="360" style="width:100%;height:100%;display:block"></canvas></div>
 <div class="muted">多边形/折线：逐点点击，双击结束 · 点/文字：单击落点 · 箭头：拖动</div>
 <div id="annoList"></div>
 <div class="row"><input id="annoEdit" placeholder="选中批注的标签/文字" style="flex:1">
@@ -98,7 +102,7 @@ async function delSeg(){renderSegs(await pywebview.api.del_seg(selSeg));selSeg=-
 async function capture(){const r=await pywebview.api.capture();
  if(r.error){alert(r.error);return;}
  curMs=r.current_ms; boxes=[]; annos=[]; draft=null; selAnno=-1; selBox=-1; renderAnnos(); scale=1; ox=0; oy=0;
- img.onload=()=>{const cv=$('cv');cv.width=img.width;cv.height=img.height;draw();};
+ img.onload=()=>{const cv=$('cv');cv.width=img.width;cv.height=img.height;fitCanvas();draw();};
  img.src=r.data_url; tab(1);
  $('finfo').textContent=`已截帧 @ ${(curMs/1000).toFixed(2)}s${r.black?'（黑帧截图兜底）':''}`;}
 function draw(){const cv=$('cv'),ctx=cv.getContext('2d');
@@ -215,6 +219,9 @@ function applyAnnoEdit(){if(selAnno<0)return alert('先在列表点选一条批�
  renderAnnos();draw();}
 function delAnno(){if(selAnno<0)return alert('先在列表点选一条批注');
  annos.splice(selAnno,1);selAnno=-1;renderAnnos();draw();}
+function fitCanvas(){const w=$('cvWrap');w.style.width='100%';
+ w.style.height=(w.clientWidth*img.height/Math.max(1,img.width))+'px';}
+function origCanvas(){const w=$('cvWrap');w.style.width=img.width+'px';w.style.height=img.height+'px';}
 function undoAnno(){annos.pop();selAnno=-1;draft=null;renderAnnos();draw();}
 function clearAnno(){annos=[];selAnno=-1;draft=null;renderAnnos();draw();}
 document.onkeydown=e=>{if(e.target.tagName=='INPUT'||e.target.tagName=='SELECT')return;
