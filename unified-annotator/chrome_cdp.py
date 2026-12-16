@@ -36,6 +36,7 @@ class ChromeCDP:
             except Exception: pass
             time.sleep(0.3)
         if not self.ws: raise RuntimeError("Chrome 启动了但 CDP 连不上，检查 19222 端口占用")
+        print("TABS:", self.tabs(), flush=True)
         self.navigate(url)  # 强制导航，不依赖启动参数（单例/恢复会话会落在 about:blank）
     def _call(self, method, params=None):
         self._id += 1; mid = self._id
@@ -45,7 +46,16 @@ class ChromeCDP:
             if msg.get("id") == mid:
                 if "error" in msg: raise RuntimeError(f"CDP {method}: {msg['error']}")
                 return msg.get("result", {})
-    def navigate(self, url): self._call("Page.navigate", {"url": url})
+    def navigate(self, url):
+        r = self._call("Page.navigate", {"url": url})
+        print("NAVIGATE ->", url, "| result:", r, flush=True)
+        try: self._call("Page.bringToFront")
+        except Exception: pass
+        return r
+    def tabs(self):
+        tabs = json.loads(urllib.request.urlopen(
+            f"http://127.0.0.1:{PORT}/json", timeout=2).read())
+        return [(t.get("type"), t.get("url", "")) for t in tabs]
     def evaluate(self, js):
         self._refresh_target()
         r = self._call("Runtime.evaluate",

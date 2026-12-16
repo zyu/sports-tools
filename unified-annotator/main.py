@@ -227,6 +227,9 @@ class Main(QMainWindow):
         try:
             self.chrome.launch(url)
             self.status.setText(f"{self.site} · {self.source_id or 'source_id 待填'} · Chrome 已打开")
+            QTimer.singleShot(3000, lambda: print(
+                "TABS@3s:", self.chrome.tabs(),
+                "| URL:", self.chrome.evaluate("location.href"), flush=True))
         except Exception as e:
             QMessageBox.warning(self, "Chrome 启动失败", str(e))
     def probe(self):
