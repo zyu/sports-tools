@@ -7,8 +7,7 @@ from PySide6.QtGui import QPixmap, QPainter, QPen, QColor, QShortcut, QKeySequen
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLineEdit, QPushButton, QLabel, QListWidget, QComboBox, QTabWidget, QFileDialog,
     QMessageBox, QFormLayout, QSplitter, QDoubleSpinBox)
-from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineScript
+import chrome_cdp
 import core
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -111,36 +110,10 @@ class Main(QMainWindow):
         self.cfg = core.load_config(); self.site = "generic"; self.source_id = ""
         self.marker = core.Marker(); self.frames = []; self.cur_ms = None; self.duration_ms = None
         self.scene = self.cfg["segment_labels"][0]["code"] if self.cfg["segment_labels"] else ""
-        # 内嵌浏览器：持久化 profile 存登录态
-        profile = QWebEngineProfile("annotator", self)
-        profile.setPersistentStoragePath(os.path.join(WORK, "browser-profile"))
-        profile.setCachePath(os.path.join(WORK, "browser-cache"))
-        # 咪咕/腾讯按 UA 拦低版本浏览器：QtWebEngine 默认 UA 带 QtWebEngine 标识会被拒，
-        # 换现代 Chrome UA（与本机 Chrome 大版本接近即可）
-        profile.setHttpUserAgent(
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-        self.view = QWebEngineView(); self.view.setPage(QWebEnginePage(profile, self.view))
-        # JS 侧伪装：咪咕查 navigator.userAgentData 品牌，QtWebEngine 默认暴露 Chromium
-        spoof = QWebEngineScript()
-        spoof.setName("ua-spoof"); spoof.setInjectionPoint(QWebEngineScript.DocumentCreation)
-        spoof.setWorldId(QWebEngineScript.MainWorld); spoof.setRunsOnSubFrames(True)
-        spoof.setSourceCode("""
-          Object.defineProperty(navigator, 'userAgent', {get: () =>
-            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'});
-          Object.defineProperty(navigator, 'vendor', {get: () => 'Google Inc.'});
-          Object.defineProperty(navigator, 'webdriver', {get: () => false});
-          if (navigator.userAgentData) {
-            const brands = [{brand:'Google Chrome',version:'131'},{brand:'Chromium',version:'131'},{brand:'Not_A Brand',version:'24'}];
-            Object.defineProperty(navigator.userAgentData, 'brands', {get: () => brands});
-            Object.defineProperty(navigator.userAgentData, 'platform', {get: () => 'macOS'});
-            navigator.userAgentData.getHighEntropyValues = () => Promise.resolve({
-              architecture:'arm', bitness:'64', brands, fullVersionList:brands.map(b=>({brand:b.brand,version:b.version+'.0.0.0'})),
-              mobile:false, model:'', platform:'macOS', platformVersion:'14.0.0', uaFullVersion:'131.0.0.0'});
-          }
-        """)
-        profile.scripts().insert(spoof)
-        self.view.loadFinished.connect(lambda ok: self._diagnose() if ok else None)
+        # 浏览器：本机真 Chrome app 窗口 + CDP（QtWebEngine 无 H.264/Widevine，播不了咪咕/腾讯）
+        self.chrome = chrome_cdp.ChromeCDP(os.path.join(WORK, "chrome-profile"))
+        self.view = QLabel("粘贴 URL 回车后，Chrome 窗口会在左侧打开\n（登录态存 workspace/chrome-profile，登一次以后免登）")
+        self.view.setAlignment(Qt.AlignCenter)
         # 顶栏
         self.url_edit = QLineEdit(); self.url_edit.setPlaceholderText("粘贴咪咕/腾讯视频 URL，回车打开（应用内登录播放）")
         self.url_edit.returnPressed.connect(self.open_url)
@@ -251,42 +224,16 @@ class Main(QMainWindow):
         if not url.startswith("http"): url = "https://" + url
         self.site, self.source_id = core.detect_site(url)
         self.sid_edit.setText(self.source_id); self._restore_state()
-        self.status.setText(f"{self.site} · {self.source_id or 'source_id 待填'}")
-        self.view.load(QUrl(url))
-    def _diagnose(self):
-        """同步自检编解码（Qt runJavaScript 不等 promise，EME 结果异步写 window 再轮询）。"""
-        js = """(() => {
-          const v = document.createElement('video');
-          window.__eme = 'pending';
-          if (navigator.requestMediaKeySystemAccess)
-            navigator.requestMediaKeySystemAccess('com.widevine.alpha',
-              [{initDataTypes:['cenc'], videoCapabilities:[{contentType:'video/mp4; codecs="avc1.640028"'}]}])
-              .then(() => window.__eme = 'widevine-ok').catch(() => window.__eme = 'widevine-no');
-          else window.__eme = 'no-eme-api';
-          return JSON.stringify({ua: navigator.userAgent,
-            brands: navigator.userAgentData ? navigator.userAgentData.brands : null,
-            h264: v.canPlayType('video/mp4; codecs="avc1.640028"'),
-            mp4: v.canPlayType('video/mp4'),
-            hls: v.canPlayType('application/vnd.apple.mpegurl'),
-            vp9: v.canPlayType('video/webm; codecs="vp9"')});
-        })()"""
-        self.view.page().runJavaScript(js, self._on_diag)
-        QTimer.singleShot(1500, lambda: self.view.page().runJavaScript(
-            "window.__eme || 'unknown'", lambda r: print("DIAG-EME", r)))
-    def _on_diag(self, res):
-        if not res: return
-        with open(os.path.join(WORK, "diag.txt"), "w", encoding="utf-8") as f: f.write(str(res))
-        print("DIAG", res, flush=True)
+        try:
+            self.chrome.launch(url)
+            self.status.setText(f"{self.site} · {self.source_id or 'source_id 待填'} · Chrome 已打开")
+        except Exception as e:
+            QMessageBox.warning(self, "Chrome 启动失败", str(e))
     def probe(self):
-        if not self.view.url().isValid() or self.view.url().isEmpty(): return
-        self.view.page().runJavaScript(core.probe_js(self.site), self._on_probe)
-    def _on_probe(self, res):
-        try: d = json.loads(res)
+        if not self.chrome.alive: return
+        try: res = self.chrome.evaluate(core.probe_js(self.site))
         except Exception: return
-        if d.get("ok"):
-            self.cur_ms = d["current_ms"]; self.duration_ms = d["duration_ms"]
-            self.status.setText(f"{self.site} · {self.source_id} · "
-                f"{self.cur_ms/1000:.2f}s / {d['duration_ms']/1000:.0f}s" + (" ⏸" if d["paused"] else ""))
+        self._on_probe(res)
     def switch_preset(self, name):
         with open(os.path.join(core.HERE, "config.json"), "w", encoding="utf-8") as f:
             json.dump({"preset": name}, f)
@@ -347,7 +294,10 @@ class Main(QMainWindow):
 
     # ---- 截帧 ----
     def capture(self):
-        self.view.page().runJavaScript(core.capture_js(self.site), self._on_capture)
+        if not self.chrome.alive:
+            QMessageBox.warning(self, "提示", "先打开视频页"); return
+        try: self._on_capture(self.chrome.evaluate(core.capture_js(self.site)))
+        except Exception as e: QMessageBox.warning(self, "截帧失败", str(e))
     def _on_capture(self, res):
         try: d = json.loads(res)
         except Exception: d = {"ok": False}
@@ -356,13 +306,13 @@ class Main(QMainWindow):
             pix = QPixmap(); pix.loadFromData(base64.b64decode(d["data_url"].split(",", 1)[1]))
             self.canvas.set_image(pix)
             self.frame_info.setText(f"已截帧 @ {self.cur_frame_ms/1000:.2f}s（canvas 直抓）")
-        else:  # 黑帧/跨域：视图截图按 video 矩形裁剪
-            shot = self.view.grab()
-            r = d.get("rect")
-            if r and r["w"] > 10:
-                dpr = self.devicePixelRatioF()
-                shot = shot.copy(int(r["x"]*dpr), int(r["y"]*dpr), int(r["w"]*dpr), int(r["h"]*dpr))
-            self.canvas.set_image(shot)
+        else:  # 黑帧/跨域：CDP 截图按 video 矩形裁剪
+            pix = QPixmap(); r = d.get("rect")
+            try:
+                b64 = self.chrome.screenshot_clip(r) if r and r["w"] > 10 else None
+                if b64: pix.loadFromData(base64.b64decode(b64))
+            except Exception: pass
+            self.canvas.set_image(pix)
             self.frame_info.setText(f"已截帧 @ {(self.cur_frame_ms or 0)/1000:.2f}s"
                                     "（canvas 黑帧，已降级视图截图裁剪，含播放器边框需留意）")
         self.tabs.setCurrentIndex(1); self.canvas.setFocus()

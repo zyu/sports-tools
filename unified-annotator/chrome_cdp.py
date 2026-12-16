@@ -1,0 +1,59 @@
+"""用本机真 Chrome（app 窗口）+ CDP 控制：编解码/Widevine 齐全，替代 QtWebEngine 内嵌。
+QtWebEngine 官方 wheel 无 H.264/Widevine（2026-12-16 实测 h264='' widevine-no），咪咕/腾讯播不了。"""
+import json, os, subprocess, sys, time, urllib.request
+
+CHROME_PATHS = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser",
+]
+PORT = 19222
+
+class ChromeCDP:
+    def __init__(self, profile_dir):
+        self.profile_dir = profile_dir; self.proc = None; self.ws = None; self._id = 0
+    def _chrome_bin(self):
+        for p in CHROME_PATHS:
+            if os.path.exists(p): return p
+        raise RuntimeError("没找到 Chrome，请先安装 Google Chrome")
+    def launch(self, url="about:blank"):
+        if self.ws: 
+            self.navigate(url); return
+        args = [self._chrome_bin(), f"--remote-debugging-port={PORT}",
+                f"--user-data-dir={self.profile_dir}", "--no-first-run",
+                "--window-position=0,0", "--window-size=1050,950", f"--app={url}"]
+        self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ws_url = None
+        for _ in range(50):
+            try:
+                tabs = json.loads(urllib.request.urlopen(
+                    f"http://127.0.0.1:{PORT}/json", timeout=2).read())
+                pages = [t for t in tabs if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
+                if pages: ws_url = pages[0]["webSocketDebuggerUrl"]; break
+            except Exception: pass
+            time.sleep(0.3)
+        if not ws_url: raise RuntimeError("Chrome 启动了但 CDP 连不上，检查 19222 端口占用")
+        import websocket  # websocket-client
+        self.ws = websocket.create_connection(ws_url, timeout=10)
+        self._call("Page.enable"); self._call("Runtime.enable")
+    def _call(self, method, params=None):
+        self._id += 1; mid = self._id
+        self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
+        while True:
+            msg = json.loads(self.ws.recv())
+            if msg.get("id") == mid:
+                if "error" in msg: raise RuntimeError(f"CDP {method}: {msg['error']}")
+                return msg.get("result", {})
+    def navigate(self, url): self._call("Page.navigate", {"url": url})
+    def evaluate(self, js):
+        r = self._call("Runtime.evaluate",
+                       {"expression": js, "returnByValue": True, "awaitPromise": True})
+        if "exceptionDetails" in r: raise RuntimeError(str(r["exceptionDetails"])[:300])
+        return r.get("result", {}).get("value")
+    def screenshot_clip(self, rect):
+        r = self._call("Page.captureScreenshot", {"format": "jpeg", "quality": 92,
+            "clip": {"x": rect["x"], "y": rect["y"], "width": rect["w"],
+                     "height": rect["h"], "scale": 1}})
+        return r["data"]  # base64
+    @property
+    def alive(self): return self.ws is not None
