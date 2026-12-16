@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, QTimer, QUrl, QRectF, QPointF
 from PySide6.QtGui import QPixmap, QPainter, QPen, QColor, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLineEdit, QPushButton, QLabel, QListWidget, QComboBox, QTabWidget, QFileDialog,
-    QMessageBox, QFormLayout, QSplitter)
+    QMessageBox, QFormLayout, QSplitter, QDoubleSpinBox)
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage
 import core
@@ -38,12 +38,37 @@ class BoxCanvas(QWidget):
             p.setPen(QPen(QColor("#ff8c42"), 1, Qt.DashLine)); p.drawRect(self._drag)
     def mousePressEvent(self, e):
         if not self.pix: return
-        self._start = e.position(); self._drag = QRectF(self._start, self._start)
+        r = self._rect(); pos = e.position()
+        self._mode = "new"
+        for i, b in enumerate(self.boxes):  # 命中已有框：右下角缩放，其余移动
+            br = QRectF(r.x()+b["x1"]*r.width(), r.y()+b["y1"]*r.height(),
+                        (b["x2"]-b["x1"])*r.width(), (b["y2"]-b["y1"])*r.height())
+            if br.contains(pos):
+                self.sel = i
+                self._mode = "resize" if (pos.x() > br.right()-14 and pos.y() > br.bottom()-14) else "move"
+                self._orig = dict(b); break
+        self._start = pos; self._drag = QRectF(pos, pos); self.update()
     def mouseMoveEvent(self, e):
-        if getattr(self, "_start", None): self._drag = QRectF(self._start, e.position()).normalized(); self.update()
+        if not getattr(self, "_start", None): return
+        r = self._rect(); dx = (e.position().x()-self._start.x())/r.width()
+        dy = (e.position().y()-self._start.y())/r.height()
+        if self._mode == "new":
+            self._drag = QRectF(self._start, e.position()).normalized()
+        elif self._mode == "move":
+            b, o = self.boxes[self.sel], self._orig
+            w, h = o["x2"]-o["x1"], o["y2"]-o["y1"]
+            b["x1"] = min(max(0, o["x1"]+dx), 1-w); b["y1"] = min(max(0, o["y1"]+dy), 1-h)
+            b["x2"], b["y2"] = b["x1"]+w, b["y1"]+h
+        elif self._mode == "resize":
+            b, o = self.boxes[self.sel], self._orig
+            b["x2"] = min(1, max(o["x1"]+0.01, o["x2"]+dx))
+            b["y2"] = min(1, max(o["y1"]+0.01, o["y2"]+dy))
+        self.update()
     def mouseReleaseEvent(self, e):
         if not getattr(self, "_start", None): return
-        r, d = self._rect(), self._drag; self._start = self._drag = None
+        r, d = self._rect(), self._drag; mode = self._mode
+        self._start = self._drag = None
+        if mode != "new": self.update(); return
         if d.width() > 8 and d.height() > 8 and r.width():
             self.boxes.append({"label": self.cur_label,
                 "x1": max(0,(d.x()-r.x())/r.width()), "y1": max(0,(d.y()-r.y())/r.height()),
@@ -55,11 +80,36 @@ class BoxCanvas(QWidget):
         if e.key() in (Qt.Key_Delete, Qt.Key_Backspace) and 0 <= self.sel < len(self.boxes):
             self.boxes.pop(self.sel); self.sel = -1; self.update()
 
+class TimelineStrip(QWidget):
+    """时间轴片段块：按时长比例画块，点选同步列表（拖拽编辑在 P1）。"""
+    def __init__(self, main):
+        super().__init__(); self.main = main; self.segs = []; self.dur = None; self.sel = -1
+        self.setFixedHeight(46)
+    def set_data(self, segs, dur): self.segs, self.dur = segs, dur; self.update()
+    def set_selected(self, i): self.sel = i; self.update()
+    def paintEvent(self, _):
+        p = QPainter(self); p.fillRect(self.rect(), QColor("#12162e"))
+        if not self.dur: 
+            p.setPen(QColor("#66739c")); p.drawText(8, 28, "打开视频后显示时间轴"); return
+        for i, s in enumerate(self.segs):
+            x = s["start_ms"]/self.dur*self.width(); w = max(3,(s["end_ms"]-s["start_ms"])/self.dur*self.width())
+            p.fillRect(int(x), 8, int(w), 30, QColor("#23855a" if i == self.sel else "#2b3862"))
+            p.setPen(QColor("#dbe4ff")); p.drawText(int(x)+4, 27, s["scene_code"])
+        if self.main.cur_ms:
+            x = self.main.cur_ms/self.dur*self.width()
+            p.setPen(QPen(QColor("#ff8c42"), 2)); p.drawLine(int(x), 0, int(x), 46)
+    def mousePressEvent(self, e):
+        if not self.dur: return
+        ms = e.position().x()/self.width()*self.dur
+        for i, s in enumerate(self.segs):
+            if s["start_ms"] <= ms <= s["end_ms"]:
+                self.main.seg_list.setCurrentRow(i); return
+
 class Main(QMainWindow):
     def __init__(self):
         super().__init__(); self.setWindowTitle("统一标注台"); self.resize(1500, 900)
         self.cfg = core.load_config(); self.site = "generic"; self.source_id = ""
-        self.marker = core.Marker(); self.frames = []; self.cur_ms = None
+        self.marker = core.Marker(); self.frames = []; self.cur_ms = None; self.duration_ms = None
         self.scene = self.cfg["segment_labels"][0]["code"] if self.cfg["segment_labels"] else ""
         # 内嵌浏览器：持久化 profile 存登录态
         profile = QWebEngineProfile("annotator", self)
@@ -73,7 +123,12 @@ class Main(QMainWindow):
         self.preset_box.setCurrentText(self.cfg["preset"])
         self.preset_box.currentTextChanged.connect(self.switch_preset)
         self.status = QLabel("未打开页面")
+        self.sid_edit = QLineEdit(); self.sid_edit.setPlaceholderText("source_id")
+        self.sid_edit.setFixedWidth(210)
+        self.sid_edit.editingFinished.connect(
+            lambda: setattr(self, "source_id", self.sid_edit.text().strip()))
         top = QHBoxLayout(); top.addWidget(QLabel("URL")); top.addWidget(self.url_edit, 1)
+        top.addWidget(self.sid_edit)
         top.addWidget(QLabel("标签预设")); top.addWidget(self.preset_box); top.addWidget(self.status)
         # 右侧：切段 / 单帧 两页签
         self.tabs = QTabWidget(); self.tabs.addTab(self._seg_tab(), "切段")
@@ -85,6 +140,8 @@ class Main(QMainWindow):
         self.timer = QTimer(self); self.timer.timeout.connect(self.probe); self.timer.start(500)
         for key, fn in [("I", self.mark_start), ("O", self.mark_end), ("C", self.capture)]:
             QShortcut(QKeySequence(key), self, fn)
+        for n in range(10):
+            QShortcut(QKeySequence(str(n)), self, lambda n=n: self._num_key(n))
 
     # ---- 页签 ----
     def _seg_tab(self):
@@ -97,7 +154,9 @@ class Main(QMainWindow):
         b1, b2 = QPushButton("标记开始 (I)"), QPushButton("标记结束 (O)")
         b1.clicked.connect(self.mark_start); b2.clicked.connect(self.mark_end)
         row.addWidget(b1); row.addWidget(b2); lay.addLayout(row)
+        self.timeline = TimelineStrip(self); lay.addWidget(self.timeline)
         self.seg_list = QListWidget(); lay.addWidget(self.seg_list, 1)
+        self.seg_list.currentRowChanged.connect(lambda i: self.timeline.set_selected(i))
         row2 = QHBoxLayout()
         for text, fn in [("删除选中段", self.del_seg), ("导入 segments.csv", self.import_segs),
                          ("导出 segments.csv", self.export_segs)]:
@@ -128,20 +187,45 @@ class Main(QMainWindow):
         for a in self.cfg["frame_attrs"]:
             if a["type"] == "enum":
                 e = QComboBox(); e.addItems([""] + a.get("options", []))
+            elif a["type"] == "number":
+                e = QDoubleSpinBox(); e.setRange(-1e6, 1e6); e.setDecimals(2)
             else:
                 e = QLineEdit()
             self.attr_edits[a["key"]] = e
             self.attr_form.addRow(a["name"] + (" *" if a.get("required") else ""), e)
     def _attrs(self):
-        return {k: (e.currentText() if isinstance(e, QComboBox) else e.text())
+        return {k: (e.currentText() if isinstance(e, QComboBox)
+                    else e.value() if isinstance(e, QDoubleSpinBox) else e.text())
                 for k, e in self.attr_edits.items()}
 
+    def _num_key(self, n):
+        idx = 9 if n == 0 else n - 1
+        if self.tabs.currentIndex() == 0 and idx < len(self.cfg["segment_labels"]):
+            self.scene_box.setCurrentIndex(idx)
+        elif self.tabs.currentIndex() == 1 and idx < len(self.cfg["frame_labels"]):
+            self.label_box.setCurrentIndex(idx)
+    # ---- 按 source_id 自动存档/恢复 ----
+    def _state_path(self):
+        return os.path.join(WORK, f"state_{self.source_id}.json") if self.source_id else None
+    def _save_state(self):
+        p = self._state_path()
+        if p:
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump({"segments": self.marker.segments, "frames": self.frames}, f, ensure_ascii=False)
+    def _restore_state(self):
+        p = self._state_path()
+        if p and os.path.exists(p):
+            d = json.load(open(p, encoding="utf-8"))
+            self.marker.segments, self.frames = d.get("segments", []), d.get("frames", [])
+            self._refresh_segs()
+            self.status.setText(f"已恢复 {self.source_id}：{len(self.marker.segments)} 段 / {len(self.frames)} 帧")
     # ---- 浏览器 / 探测 ----
     def open_url(self):
         url = self.url_edit.text().strip()
         if not url: return
         if not url.startswith("http"): url = "https://" + url
         self.site, self.source_id = core.detect_site(url)
+        self.sid_edit.setText(self.source_id); self._restore_state()
         self.status.setText(f"{self.site} · {self.source_id or 'source_id 待填'}")
         self.view.load(QUrl(url))
     def probe(self):
@@ -151,7 +235,7 @@ class Main(QMainWindow):
         try: d = json.loads(res)
         except Exception: return
         if d.get("ok"):
-            self.cur_ms = d["current_ms"]
+            self.cur_ms = d["current_ms"]; self.duration_ms = d["duration_ms"]
             self.status.setText(f"{self.site} · {self.source_id} · "
                 f"{self.cur_ms/1000:.2f}s / {d['duration_ms']/1000:.0f}s" + (" ⏸" if d["paused"] else ""))
     def switch_preset(self, name):
@@ -180,6 +264,8 @@ class Main(QMainWindow):
         except ValueError as e: QMessageBox.warning(self, "提示", str(e)); return
         self._refresh_segs()
     def _refresh_segs(self):
+        self.timeline.set_data(self.marker.segments, self.duration_ms)
+        self._save_state()
         self.seg_list.clear()
         for i, s in enumerate(self.marker.segments):
             self.seg_list.addItem(f"#{i+1} {s['scene_code']} {s['start_ms']/1000:.2f}s → {s['end_ms']/1000:.2f}s")
@@ -242,6 +328,7 @@ class Main(QMainWindow):
         self.frames.append({"timestamp_ms": self.cur_frame_ms, "file_name": fname,
                             "boxes": [dict(b) for b in self.canvas.boxes]})
         self.frame_info.setText(f"已保存 {fname}，{len(self.canvas.boxes)} 框；累计 {len(self.frames)} 帧")
+        self._save_state()
     def export_images(self):
         if not self.frames: QMessageBox.warning(self, "提示", "暂无已保存帧"); return
         path, _ = QFileDialog.getSaveFileName(self, "导出 images.csv", "images.csv", "CSV (*.csv)")
