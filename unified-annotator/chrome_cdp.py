@@ -43,6 +43,10 @@ class ChromeCDP:
         self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
         while True:
             msg = json.loads(self.ws.recv())
+            if "method" in msg and msg["method"] in (
+                    "Page.frameNavigated", "Page.loadEventFired",
+                    "Network.loadingFailed", "Page.frameStoppedLoading"):
+                print("EVENT", msg["method"], str(msg.get("params", {}))[:220], flush=True)
             if msg.get("id") == mid:
                 if "error" in msg: raise RuntimeError(f"CDP {method}: {msg['error']}")
                 return msg.get("result", {})
@@ -84,6 +88,6 @@ class ChromeCDP:
             except Exception: pass
             self.ws = websocket.create_connection(pick["webSocketDebuggerUrl"], timeout=10)
             self._ws_url = pick["webSocketDebuggerUrl"]
-            self._call("Page.enable"); self._call("Runtime.enable")
+            self._call("Page.enable"); self._call("Runtime.enable"); self._call("Network.enable")
     @property
     def alive(self): return self.ws is not None
