@@ -234,6 +234,14 @@ class Main(QMainWindow):
         try: res = self.chrome.evaluate(core.probe_js(self.site))
         except Exception: return
         self._on_probe(res)
+    def _on_probe(self, res):
+        try: d = json.loads(res)
+        except Exception: return
+        if d.get("ok"):
+            self.cur_ms = d["current_ms"]; self.duration_ms = d["duration_ms"]
+            self.status.setText(f"{self.site} · {self.source_id} · "
+                f"{self.cur_ms/1000:.2f}s / {d['duration_ms']/1000:.0f}s" + (" ⏸" if d["paused"] else ""))
+            self.timeline.set_data(self.marker.segments, self.duration_ms)
     def switch_preset(self, name):
         with open(os.path.join(core.HERE, "config.json"), "w", encoding="utf-8") as f:
             json.dump({"preset": name}, f)
