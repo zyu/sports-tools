@@ -254,23 +254,29 @@ class Main(QMainWindow):
         self.status.setText(f"{self.site} · {self.source_id or 'source_id 待填'}")
         self.view.load(QUrl(url))
     def _diagnose(self):
-        """页面加载后自检播放能力，结果打到状态栏并存 workspace/diag.txt 供贴回。"""
-        js = """(async () => {
+        """同步自检编解码（Qt runJavaScript 不等 promise，EME 结果异步写 window 再轮询）。"""
+        js = """(() => {
           const v = document.createElement('video');
-          let eme = 'no';
-          try { await navigator.requestMediaKeySystemAccess('com.widevine.alpha',
-            [{initDataTypes:['cenc'], videoCapabilities:[{contentType:'video/mp4; codecs="avc1.640028"'}]}]);
-            eme = 'widevine-ok'; } catch(e) { eme = 'widevine-no'; }
+          window.__eme = 'pending';
+          if (navigator.requestMediaKeySystemAccess)
+            navigator.requestMediaKeySystemAccess('com.widevine.alpha',
+              [{initDataTypes:['cenc'], videoCapabilities:[{contentType:'video/mp4; codecs="avc1.640028"'}]}])
+              .then(() => window.__eme = 'widevine-ok').catch(() => window.__eme = 'widevine-no');
+          else window.__eme = 'no-eme-api';
           return JSON.stringify({ua: navigator.userAgent,
             brands: navigator.userAgentData ? navigator.userAgentData.brands : null,
             h264: v.canPlayType('video/mp4; codecs="avc1.640028"'),
-            hls: v.canPlayType('application/vnd.apple.mpegurl'), eme});
+            mp4: v.canPlayType('video/mp4'),
+            hls: v.canPlayType('application/vnd.apple.mpegurl'),
+            vp9: v.canPlayType('video/webm; codecs="vp9"')});
         })()"""
         self.view.page().runJavaScript(js, self._on_diag)
+        QTimer.singleShot(1500, lambda: self.view.page().runJavaScript(
+            "window.__eme || 'unknown'", lambda r: print("DIAG-EME", r)))
     def _on_diag(self, res):
         if not res: return
         with open(os.path.join(WORK, "diag.txt"), "w", encoding="utf-8") as f: f.write(str(res))
-        print("DIAG", res)
+        print("DIAG", res, flush=True)
     def probe(self):
         if not self.view.url().isValid() or self.view.url().isEmpty(): return
         self.view.page().runJavaScript(core.probe_js(self.site), self._on_probe)
