@@ -146,7 +146,7 @@ $('cv').onwheel=e=>{e.preventDefault();const p=pos(e);
 $('cv').ondblclick=e=>{if(draft&&(tool=='polygon'||tool=='line')){
  if(draft.points.length>=(tool=='polygon'?3:2))annos.push(draft);draft=null;renderAnnos();draw();}};
 $('cv').oncontextmenu=e=>{e.preventDefault();const p=pos(e);
- if(selAnno>=0&&annos[selAnno]){const a=annos[selAnno],nx=p.x/img.width,ny=p.y/img.height;
+ if(selAnno>=0&&annos[selAnno]&&(annos[selAnno].type=='polygon'||annos[selAnno].type=='line')){const a=annos[selAnno],nx=p.x/img.width,ny=p.y/img.height;
   const tol=12/scale/img.width;
   const vi=a.points.findIndex(q=>Math.abs(q[0]-nx)<tol&&Math.abs(q[1]-ny)<tol*img.width/img.height);
   if(vi>=0){if(a.points.length<=(a.type=='polygon'?3:2))return alert('点数已到最少，不能再删');
@@ -166,7 +166,7 @@ $('cv').onmousedown=e=>{const p=pos(e);
    const tol=12/scale/img.width,n=a.points.length,edges=a.type=='polygon'?n:n-1;
    for(let i=0;i<edges;i++){const q=a.points[i],r=a.points[(i+1)%n];
     if(Math.abs((q[0]+r[0])/2-nx)<tol&&Math.abs((q[1]+r[1])/2-ny)<tol*img.width/img.height){
-     a.points.splice(i+1,0,[nx,ny]);drag={mode:'vertex',vi:i+1};renderAnnos();draw();return;}}}}
+     a.points.splice(i+1,0,[Math.min(1,Math.max(0,nx)),Math.min(1,Math.max(0,ny))]);drag={mode:'vertex',vi:i+1};renderAnnos();draw();return;}}}}
  if(!e.altKey){const nx=p.x/img.width,ny=p.y/img.height,tol=10/scale/img.width;
   if(selAnno>=0&&annos[selAnno]){const vi=annos[selAnno].points.findIndex(
     q=>Math.abs(q[0]-nx)<tol&&Math.abs(q[1]-ny)<tol*img.width/img.height);
@@ -205,6 +205,12 @@ $('cv').onmousemove=e=>{if(!drag)return;const p=pos(e);
   const dx=(p.x-drag.x)/img.width,dy=(p.y-drag.y)/img.height,w=o.x2-o.x1,h=o.y2-o.y1;
   b.x1=Math.min(Math.max(0,o.x1+dx),1-w);b.y1=Math.min(Math.max(0,o.y1+dy),1-h);
   b.x2=b.x1+w;b.y2=b.y1+h;}
+ else if(drag.mode=='boxResize'){const b=boxes[selBox],o=drag.orig,h=drag.handle;
+  const nx=cl(p.x/img.width),ny=cl(p.y/img.height);
+  if(h.includes('w'))b.x1=Math.min(nx,o.x2-0.01);
+  if(h.includes('e'))b.x2=Math.max(nx,o.x1+0.01);
+  if(h.includes('n'))b.y1=Math.min(ny,o.y2-0.01);
+  if(h.includes('s'))b.y2=Math.max(ny,o.y1+0.01);}
  else if(drag.mode=='resize'){const b=boxes[selBox];
   b.x2=Math.min(1,Math.max(b.x1+0.01,p.x/img.width));
   b.y2=Math.min(1,Math.max(b.y1+0.01,p.y/img.height));}
