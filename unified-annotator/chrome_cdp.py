@@ -43,6 +43,18 @@ class ChromeCDP:
                         self._ws_url = pick["webSocketDebuggerUrl"]
                         self._call("Page.enable"); self._call("Runtime.enable")
                         self._call("Network.enable")
+                        # 咪咕反调试：检测到 CDP 后 JS 跳 about:blank 自杀，注入拦截
+                        self._call("Page.addScriptToEvaluateOnNewDocument", {"source": """
+                          (() => {
+                            const block = u => typeof u === 'string' && u.startsWith('about:blank');
+                            const rep = Location.prototype.replace;
+                            Location.prototype.replace = function(u){ if(!block(u)) return rep.call(this,u); };
+                            const asg = Location.prototype.assign;
+                            Location.prototype.assign = function(u){ if(!block(u)) return asg.call(this,u); };
+                            try { Object.defineProperty(navigator, 'webdriver', {get: () => false}); } catch(e) {}
+                          })();
+                        """})
+                        self._call("Page.reload", {"ignoreCache": True})
                     print("ATTACHED:", pick.get("url"), flush=True)
                     return
             except Exception: pass
