@@ -23,7 +23,7 @@ def load_config(path=None):
 
 def detect_site(url):
     if "miguvideo.com" in url:
-        m = re.search(r"/p/detail/(\d+)", url)
+        m = re.search(r"/p/(?:detail|live)/(\d+)", url)
         return "migu", (f"src_migu_{m.group(1)}" if m else "")
     if "v.qq.com" in url or "video.qq.com" in url:
         m = re.search(r"/x/cover/[^/]+/([A-Za-z0-9]+)", url)

@@ -40,13 +40,15 @@ class Api:
         return None
     def mark(self, which, scene):
         d = self._probe()
+        pend = ({"ms": self.marker.pending, "scene": self.marker.scene}
+                if self.marker.pending is not None else None)
         if not d.get("ok"): return {"error": "还没探测到正片：确认视频已打开并播放",
-                                    "segments": self.marker.segments}
+                                    "segments": self.marker.segments, "pending": pend}
         try:
             if which == "start": self.marker.start(d["current_ms"], scene)
             else: self.marker.end(d["current_ms"], scene)
         except ValueError as e:
-            return {"error": str(e), "segments": self.marker.segments}
+            return {"error": str(e), "segments": self.marker.segments, "pending": pend}
         self._save()
         pend = ({"ms": self.marker.pending, "scene": self.marker.scene}
                 if self.marker.pending is not None else None)
@@ -78,18 +80,27 @@ class Api:
         return {"error": "canvas 抓到黑帧（DRM 保护），请暂停后重试或换非 DRM 场次",
                 "current_ms": d.get("current_ms")}
     def save_frame(self, ms, boxes, attrs, data_url, width=0, height=0, sharp='', annos=None):
+        if ms is None or not data_url or "," not in data_url:
+            return {"error": "还没截帧，先截当前帧再保存"}
         missing = core.check_required(attrs, self.cfg["frame_attrs"])
         if missing: return {"error": "必填未填：" + "、".join(missing)}
         for b in boxes: b["attrs"] = dict(attrs)
         fname = f"{self.source_id or 'frame'}_t{ms}.jpg"
         with open(os.path.join(WORK, fname), "wb") as f:
             f.write(base64.b64decode(data_url.split(",", 1)[1]))
-        self.frames.append({"timestamp_ms": ms, "file_name": fname, "boxes": boxes,
-                            "width": width, "height": height, "sharp": sharp, "annos": annos or []})
+        frame = {"timestamp_ms": ms, "file_name": fname, "boxes": boxes,
+                 "width": width, "height": height, "sharp": sharp, "annos": annos or []}
+        for i, fr in enumerate(self.frames):
+            if fr["timestamp_ms"] == ms:
+                self.frames[i] = frame; break
+        else:
+            self.frames.append(frame)
         self._save()
         return {"file": fname, "count": len(self.frames)}
     def set_match(self, match):
-        self.match = match; return True
+        self.match = match; self._save(); return True
+    def get_match(self):
+        return self.match
     def add_subject(self, subj):
         if subj.get("subject_id") and all(s["subject_id"] != subj["subject_id"] for s in self.subjects):
             self.subjects.append(subj)
@@ -97,21 +108,22 @@ class Api:
     def export(self, kind):
         sid = self.source_id or "src_unknown"
         if kind == "segments":
-            self.marker.finish(self._probe().get("current_ms"))
+            note = self.marker.finish(self._probe().get("current_ms"))
             if not self.marker.segments: return "暂无段"
             path = os.path.join(WORK, "segments.csv")
             open(path, "w", encoding="utf-8").write(
                 core.build_segments_csv(sid, self.marker.segments))
             issues = core.validate_segments(self.marker.segments, self.cfg)
-            return f"已导出 {len(self.marker.segments)} 段到 workspace/segments.csv；校验：" + \
-                   ("；".join(issues) if issues else "通过")
+            return (f"已导出 {len(self.marker.segments)} 段到 workspace/segments.csv"
+                    + (f"（{note}）" if note else "") + "；校验："
+                    + ("；".join(issues) if issues else "通过"))
         if kind == "images":
             if not self.frames: return "暂无已保存帧"
             open(os.path.join(WORK, "images.csv"), "w", encoding="utf-8").write(
                 core.build_images43_csv(sid, self.frames, self.marker.segments, self.match))
             return f"已导出 {len(self.frames)} 帧（43列）到 workspace/images.csv"
         if kind == "all":
-            self.marker.finish(self._probe().get("current_ms"))
+            note = self.marker.finish(self._probe().get("current_ms"))
             files = {
                 "segments.csv": core.build_segments_csv(sid, self.marker.segments),
                 "images.csv": core.build_images43_csv(sid, self.frames, self.marker.segments, self.match),
@@ -125,7 +137,8 @@ class Api:
                 {"source_id": sid, "site": self.site, "preset": self.cfg["preset"],
                  "segments": self.marker.segments, "frames": self.frames},
                 ensure_ascii=False, indent=2))
-            return "六份 CSV + annotations.json 已导出到 workspace/：" + "、".join(files) + "、annotations.json"
+            return ("六份 CSV + annotations.json 已导出到 workspace/：" + "、".join(files)
+                    + "、annotations.json" + (f"（{note}）" if note else ""))
         open(os.path.join(WORK, "annotations.json"), "w", encoding="utf-8").write(json.dumps(
             {"source_id": sid, "site": self.site, "preset": self.cfg["preset"],
              "segments": self.marker.segments, "frames": self.frames},
@@ -135,13 +148,15 @@ class Api:
         return os.path.join(WORK, f"state_{self.source_id}.json") if self.source_id else None
     def _save(self):
         p = self._state_path()
-        if p: json.dump({"segments": self.marker.segments, "frames": self.frames},
+        if p: json.dump({"segments": self.marker.segments, "frames": self.frames,
+                       "match": self.match},
                         open(p, "w", encoding="utf-8"), ensure_ascii=False)
     def _restore(self):
         p = self._state_path()
         if p and os.path.exists(p):
             d = json.load(open(p, encoding="utf-8"))
             self.marker.segments, self.frames = d.get("segments", []), d.get("frames", [])
+            self.match = d.get("match", {})
 
 if __name__ == "__main__":
     api = Api()

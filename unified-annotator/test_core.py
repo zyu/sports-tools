@@ -9,6 +9,7 @@ def t(name, fn):
 
 t("站点识别", lambda: (
     core.detect_site("https://www.miguvideo.com/p/detail/957542916") == ("migu", "src_migu_957542916"),
+    core.detect_site("https://www.miguvideo.com/p/live/120000604263") == ("migu", "src_migu_120000604263"),
     core.detect_site("https://v.qq.com/x/cover/zgexd0mcj7at1fc/o00244f03e4.html")[0] == "tencent"))
 def _cfg():
     c = core.load_config()

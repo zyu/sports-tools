@@ -64,7 +64,7 @@ button{cursor:pointer} .row{display:flex;gap:6px;margin:6px 0;flex-wrap:wrap}
 </div>
 <script>
 let cfg=null, selSeg=-1, boxes=[], selBox=-1, img=new Image(), drag=null, curMs=null;
-let scale=1, ox=0, oy=0, tool='rect', annos=[], draft=null, selAnno=-1;
+let scale=1, ox=0, oy=0, tool='rect', annos=[], draft=null, selAnno=-1, frameSaved=true;
 const $=id=>document.getElementById(id);
 async function init(){
   const d=await pywebview.api.init(); cfg=d.cfg;
@@ -80,7 +80,11 @@ function fillLabels(){
     : `<div class="row"><label>${a.name}${a.required?' *':''}</label><input id="at_${a.key}"></div>`).join('');
 }
 $('preset').onchange=async e=>{cfg=await pywebview.api.switch_preset(e.target.value);fillLabels();};
-$('url').onkeydown=async e=>{if(e.key=='Enter'){$('status').textContent=await pywebview.api.open_url($('url').value);}};
+$('url').onkeydown=async e=>{if(e.key=='Enter'){$('status').textContent=await pywebview.api.open_url($('url').value);
+ const m=await pywebview.api.get_match();
+ if(m&&Object.keys(m).length){$('m_league').value=m.league_code||'';$('m_season').value=m.season_code||'';
+  $('m_stage').value=m.stage_code||'';$('m_round').value=m.round_no||'';$('m_date').value=m.match_date||'';
+  $('m_home').value=m.home_code||'';$('m_away').value=m.away_code||'';$('m_seq').value=m.match_seq||'';}}};
 $('tabSeg').onclick=()=>tab(0); $('tabFrame').onclick=()=>tab(1);
 function tab(i){$('paneSeg').style.display=i?'none':'';$('paneFrame').style.display=i?'':'none';
  $('tabSeg').className='tab'+(i?'':' on');$('tabFrame').className='tab'+(i?' on':'');}
@@ -99,10 +103,13 @@ async function applySeg(){if(selSeg<0)return alert('先点选一段');
  if(r.error)alert(r.error);renderSegs(r.segments,window._pend);}
 async function seekSeg(){if(selSeg<0)return alert('先点选一段');
  await pywebview.api.seek(window._segs[selSeg].start_ms);}
-async function delSeg(){renderSegs(await pywebview.api.del_seg(selSeg));selSeg=-1;}
-async function capture(){const r=await pywebview.api.capture();
+async function delSeg(){if(selSeg<0)return alert('先点选一段');renderSegs(await pywebview.api.del_seg(selSeg),window._pend);selSeg=-1;renderSegs(window._segs,window._pend);}
+async function capture(){
+ if(curMs!==null&&!frameSaved&&(boxes.length||annos.length||draft)
+    &&!confirm('当前帧标注还没保存，截新帧会清掉，继续？'))return;
+ const r=await pywebview.api.capture();
  if(r.error){alert(r.error);return;}
- curMs=r.current_ms; boxes=[]; annos=[]; draft=null; selAnno=-1; selBox=-1; renderAnnos(); scale=1; ox=0; oy=0;
+ curMs=r.current_ms; frameSaved=false; boxes=[]; annos=[]; draft=null; selAnno=-1; selBox=-1; renderAnnos(); scale=1; ox=0; oy=0;
  img.onload=()=>{const cv=$('cv');cv.width=img.width;cv.height=img.height;fitCanvas();draw();};
  img.src=r.data_url; tab(1);
  $('finfo').textContent=`已截帧 @ ${(curMs/1000).toFixed(2)}s${r.black?'（黑帧截图兜底）':''}`;}
@@ -144,40 +151,40 @@ $('cv').onwheel=e=>{e.preventDefault();const p=pos(e);
  const f=e.deltaY<0?1.15:1/1.15, ns=Math.min(8,Math.max(0.2,scale*f));
  ox=p.cx-(p.cx-ox)*ns/scale; oy=p.cy-(p.cy-oy)*ns/scale; scale=ns; draw();};
 $('cv').ondblclick=e=>{if(draft&&(tool=='polygon'||tool=='line')){
- if(draft.points.length>=(tool=='polygon'?3:2))annos.push(draft);draft=null;renderAnnos();draw();}};
+ if(draft.points.length>=(tool=='polygon'?3:2)){annos.push(draft);draft=null;pickAnno(annos.length-1);}else draft=null;draw();}};
 $('cv').oncontextmenu=e=>{e.preventDefault();const p=pos(e);
  if(selAnno>=0&&annos[selAnno]&&(annos[selAnno].type=='polygon'||annos[selAnno].type=='line')){const a=annos[selAnno],nx=p.x/img.width,ny=p.y/img.height;
   const tol=12/scale/img.width;
   const vi=a.points.findIndex(q=>Math.abs(q[0]-nx)<tol&&Math.abs(q[1]-ny)<tol*img.width/img.height);
   if(vi>=0){if(a.points.length<=(a.type=='polygon'?3:2))return alert('点数已到最少，不能再删');
    a.points.splice(vi,1);renderAnnos();draw();}}};
-$('cv').onmousedown=e=>{const p=pos(e);
+$('cv').onmousedown=e=>{frameSaved=false;const p=pos(e);
  if(e.button==2)return;
  // 矩形八手柄
- if(selBox>=0&&boxes[selBox]&&!e.altKey){const b=boxes[selBox],nx=p.x/img.width,ny=p.y/img.height;
+ if(tool=='rect'&&selBox>=0&&boxes[selBox]&&!e.altKey){const b=boxes[selBox],nx=p.x/img.width,ny=p.y/img.height;
   const tol=12/scale/img.width,handles=[['nw',b.x1,b.y1],['n',(b.x1+b.x2)/2,b.y1],
    ['ne',b.x2,b.y1],['e',b.x2,(b.y1+b.y2)/2],['se',b.x2,b.y2],
    ['s',(b.x1+b.x2)/2,b.y2],['sw',b.x1,b.y2],['w',b.x1,(b.y1+b.y2)/2]];
   const h=handles.find(h=>Math.abs(h[1]-nx)<tol&&Math.abs(h[2]-ny)<tol*img.width/img.height);
   if(h){drag={mode:'boxResize',handle:h[0],orig:{...b}};return;}}
  // 多边形/折线边中点加点
- if(selAnno>=0&&annos[selAnno]&&!e.altKey){const a=annos[selAnno];
+ if(!draft&&selAnno>=0&&annos[selAnno]&&!e.altKey){const a=annos[selAnno];
   if(a.type=='polygon'||a.type=='line'){const nx=p.x/img.width,ny=p.y/img.height;
    const tol=12/scale/img.width,n=a.points.length,edges=a.type=='polygon'?n:n-1;
    for(let i=0;i<edges;i++){const q=a.points[i],r=a.points[(i+1)%n];
     if(Math.abs((q[0]+r[0])/2-nx)<tol&&Math.abs((q[1]+r[1])/2-ny)<tol*img.width/img.height){
      a.points.splice(i+1,0,[Math.min(1,Math.max(0,nx)),Math.min(1,Math.max(0,ny))]);drag={mode:'vertex',vi:i+1};renderAnnos();draw();return;}}}}
- if(!e.altKey){const nx=p.x/img.width,ny=p.y/img.height,tol=10/scale/img.width;
+ if(!e.altKey&&!draft){const nx=p.x/img.width,ny=p.y/img.height,tol=10/scale/img.width;
   if(selAnno>=0&&annos[selAnno]){const vi=annos[selAnno].points.findIndex(
     q=>Math.abs(q[0]-nx)<tol&&Math.abs(q[1]-ny)<tol*img.width/img.height);
    if(vi>=0){drag={mode:'vertex',vi};return;}}
-  for(let i=annos.length-1;i>=0;i--){const a=annos[i];
+  if(tool=='rect')for(let i=annos.length-1;i>=0;i--){const a=annos[i];
    if(a.points.some(q=>Math.abs(q[0]-nx)<tol*2&&Math.abs(q[1]-ny)<tol*2*img.width/img.height)){
     pickAnno(i);drag={mode:'annoMove',x:nx,y:ny,orig:a.points.map(q=>[...q])};return;}}}
  if(e.altKey||e.button==1){drag={mode:'pan',cx:p.cx,cy:p.cy,ox,oy};return;}
  if(tool!='rect'){const nx=Math.min(1,Math.max(0,p.x/img.width)),ny=Math.min(1,Math.max(0,p.y/img.height));
-  if(tool=='point'){annos.push({type:'point',points:[[nx,ny]],label:$('label').value});}
-  else if(tool=='text'){const t=prompt('批注文字');if(t)annos.push({type:'text',points:[[nx,ny]],text:t,label:$('label').value});}
+  if(tool=='point'){annos.push({type:'point',points:[[nx,ny]],label:$('label').value});pickAnno(annos.length-1);}
+  else if(tool=='text'){const t=prompt('批注文字');if(t){annos.push({type:'text',points:[[nx,ny]],text:t,label:$('label').value});pickAnno(annos.length-1);}}
   else if(tool=='arrow'){draft={type:'arrow',points:[[nx,ny],[nx,ny]],label:$('label').value};drag={mode:'arrow'};}
   else{if(!draft)draft={type:tool,points:[],label:$('label').value};
    const last=draft.points[draft.points.length-1];
@@ -217,7 +224,7 @@ $('cv').onmousemove=e=>{if(!drag)return;const p=pos(e);
  draw();};
 $('cv').onmouseup=e=>{if(!drag)return;
  if(drag.mode=='arrow'){const[a,b]=draft.points;
-   if(Math.hypot(b[0]-a[0],b[1]-a[1])>0.01)annos.push(draft);
+   if(Math.hypot(b[0]-a[0],b[1]-a[1])>0.01){annos.push(draft);pickAnno(annos.length-1);}
    draft=null;drag=null;draw();return;}
  if(drag.mode=='new'&&Math.abs(drag.w)>8/scale&&Math.abs(drag.h)>8/scale){
   const cl=v=>Math.min(1,Math.max(0,v));
@@ -233,12 +240,13 @@ function sharpOf(){try{const c=document.createElement('canvas');
  const d=x.getImageData(0,0,c.width,c.height).data;let s=0,n=0;
  for(let i=4;i<d.length-4;i+=16){const g=d[i],l=d[i-4]+d[i+4]-2*g;s+=l*l;n++;}
  return Math.round(s/n);}catch(e){return '';}}
-async function saveFrame(){
+async function saveFrame(){if(curMs===null)return alert('还没截帧，先截当前帧');
  if(draft&&(draft.type=='polygon'||draft.type=='line')){
   if(draft.points.length>=(draft.type=='polygon'?3:2)){annos.push(draft);draft=null;draw();}
   else{alert('多边形/折线还没画完（点数不够），双击结束或撤销后再保存');return;}}
  const attrs={};cfg.frame_attrs.forEach(a=>attrs[a.key]=$('at_'+a.key).value);
  const r=await pywebview.api.save_frame(curMs,boxes,attrs,img.src,img.width,img.height,sharpOf(),annos);
+ if(!r.error)frameSaved=true;
  $('finfo').textContent=r.error||`已保存 ${r.file}，${boxes.length} 框，${annos.length} 批注，累计 ${r.count} 帧`;}
 async function saveMatch(){await pywebview.api.set_match({
  league_code:$('m_league').value,season_code:$('m_season').value,
