@@ -61,7 +61,15 @@ def capture_js(site):
     return """(() => {
       const containers = %s;
       const vids = [...document.querySelectorAll('video')].filter(v => v.duration > 0);
-      vids.sort((a,b) => (b.videoWidth*b.videoHeight) - (a.videoWidth*a.videoHeight));
+      // 与 probe 同一套打分选正片，只按分辨率会抓到陪跑/静音循环小窗
+      const score = v => { const r = v.getBoundingClientRect();
+        let s = Math.min(r.width*r.height/10000, 200);
+        if (!v.paused && !v.ended) s += 500;
+        if (v.duration > 600) s += 300; else if (v.duration > 60) s += 100;
+        if (v.muted && v.loop) s -= 400;
+        for (const sel of containers) if (v.closest(sel)) { s += 300; break; }
+        return s; };
+      vids.sort((a,b) => score(b)-score(a));
       const v = vids[0];
       if (!v) return JSON.stringify({ok:false, error:'no video'});
       try {
@@ -177,6 +185,10 @@ def scene_at(segments, ms):
         if s["start_ms"] <= ms < s["end_ms"]: return s["scene_code"]
     return ""
 
+def _seq(v):
+    try: return int(v)
+    except (TypeError, ValueError): return 1
+
 def build_images43_csv(source_id, frames, segments, match):
     rows = []
     for fr in frames:
@@ -185,7 +197,7 @@ def build_images43_csv(source_id, frames, segments, match):
             rows.append({
                 "image_id": f"{match.get('league_code','')}_{match.get('season_code','')}_"
                             f"{match.get('home_code','')}_{match.get('away_code','')}_"
-                            f"m{int(match.get('match_seq') or 1):03d}_t{fr['timestamp_ms']}_s{j+1:02d}",
+                            f"m{_seq(match.get('match_seq')):03d}_t{fr['timestamp_ms']}_s{j+1:02d}",
                 "file_name": fr["file_name"], "subject_id": a.get("subject_id", ""),
                 "league_code": match.get("league_code",""), "season_code": match.get("season_code",""),
                 "stage_code": match.get("stage_code","REG"), "round_no": match.get("round_no",""),

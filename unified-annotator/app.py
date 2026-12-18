@@ -35,7 +35,9 @@ class Api:
         return f"{self.site} · {self.source_id or 'source_id 待填'} · 加载中，登录后播放"
     def get_state(self):
         return {"segments": self.marker.segments, "match": self.match,
-                "frame_count": len(self.frames)}
+                "frame_count": len(self.frames),
+                "pending": ({"ms": self.marker.pending, "scene": self.marker.scene}
+                            if self.marker.pending is not None else None)}
     def _probe(self):
         try: return json.loads(self.video.evaluate_js(core.probe_js(self.site)) or "{}")
         except Exception: return {}
@@ -117,7 +119,7 @@ class Api:
     def export(self, kind):
         sid = self.source_id or "src_unknown"
         if kind == "segments":
-            note = self.marker.finish(self._probe().get("current_ms"))
+            note = self.marker.finish(self._probe().get("current_ms")); self._save()
             if not self.marker.segments: return "暂无段"
             path = os.path.join(WORK, "segments.csv")
             open(path, "w", encoding="utf-8").write(
@@ -132,7 +134,7 @@ class Api:
                 core.build_images43_csv(sid, self.frames, self.marker.segments, self.match))
             return f"已导出 {len(self.frames)} 帧（43列）到 workspace/images.csv"
         if kind == "all":
-            note = self.marker.finish(self._probe().get("current_ms"))
+            note = self.marker.finish(self._probe().get("current_ms")); self._save()
             files = {
                 "segments.csv": core.build_segments_csv(sid, self.marker.segments),
                 "images.csv": core.build_images43_csv(sid, self.frames, self.marker.segments, self.match),
@@ -158,7 +160,12 @@ class Api:
     def _save(self):
         p = self._state_path()
         if p: json.dump({"segments": self.marker.segments, "frames": self.frames,
-                       "match": self.match},
+                       "match": self.match, "subjects": self.subjects,
+                       "reviews": self.reviews,
+                       "pending": ({"ms": self.marker.pending,
+                                    "explicit": self.marker.pending_explicit,
+                                    "scene": self.marker.scene}
+                                   if self.marker.pending is not None else None)},
                         open(p, "w", encoding="utf-8"), ensure_ascii=False)
     def _restore(self):
         p = self._state_path()
@@ -166,6 +173,12 @@ class Api:
             d = json.load(open(p, encoding="utf-8"))
             self.marker.segments, self.frames = d.get("segments", []), d.get("frames", [])
             self.match = d.get("match", {})
+            self.subjects, self.reviews = d.get("subjects", []), d.get("reviews", [])
+            p = d.get("pending")
+            if p:
+                self.marker.pending = p.get("ms")
+                self.marker.pending_explicit = bool(p.get("explicit"))
+                self.marker.scene = p.get("scene")
 
 if __name__ == "__main__":
     api = Api()

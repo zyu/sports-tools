@@ -40,4 +40,26 @@ def _images():
                    "attrs": {"subject_id": "EPL_ARS_013", "period": "pre"}}]}], cfg)
     assert "src_migu_1_t1000_s01,a.jpg,src_migu_1,1000,person,0.1,0.2,0.5,0.9,EPL_ARS_013,pre" in csv
 t("images.csv 导出", _images)
+def _persist():
+    import types, tempfile, json as _json
+    sys.modules.setdefault("webview", types.ModuleType("webview"))
+    import app
+    app.WORK = tempfile.mkdtemp()
+    api = app.Api(); api.site = "migu"; api.source_id = "src_migu_999"
+    api.url = "https://www.miguvideo.com/p/detail/999"
+    api.video = types.SimpleNamespace(
+        evaluate_js=lambda js: _json.dumps({"ok": True, "current_ms": 60000,
+            "duration_ms": 7200000, "paused": False}), load_url=lambda u: None)
+    api.marker.start(10000, "S01"); api.export("segments")  # 自动收尾段须落 state
+    api2 = app.Api(); api2.source_id = "src_migu_999"; api2._restore()
+    assert api2.marker.segments[0]["end_ms"] == 60000
+    api3 = app.Api(); api3.source_id = "src_migu_888"
+    api3.marker.start(5000, "S02"); api3._save()  # 进行中段重启不丢
+    api4 = app.Api(); api4.source_id = "src_migu_888"; api4._restore()
+    assert api4.marker.pending == 5000 and api4.marker.pending_explicit
+    assert "closest" in core.capture_js("migu")  # 截帧与 probe 同打分选正片
+    core.build_images43_csv("s", [{"timestamp_ms": 1, "file_name": "a.jpg", "boxes": [
+        {"label": "person", "x1": 0, "y1": 0, "x2": 1, "y2": 1, "attrs": {}}]}],
+        [], {"match_seq": "第1场"})  # 场序非数字不崩
+t("导出自动收尾/进行中段持久化+截帧选正片", _persist)
 print(f"\n{p} passed")

@@ -261,7 +261,12 @@ async function saveMatch(){await pywebview.api.set_match({
  match_date:$('m_date').value,home_code:$('m_home').value,
  away_code:$('m_away').value,match_seq:parseInt($('m_seq').value)||1});
  $('status').textContent='比赛上下文已保存';}
-async function exp(kind){const r=await pywebview.api.export(kind);alert(r);}
+async function exp(kind){
+ // 上下文填了没点保存就导出会用旧值，导出前先落一遍
+ if(kind=='all'||kind=='images')await saveMatch();
+ const r=await pywebview.api.export(kind);
+ const st=await pywebview.api.get_state();renderSegs(st.segments,st.pending);
+ alert(r);}
 document.querySelectorAll('.tool').forEach(b=>b.onclick=()=>{
  tool=b.dataset.tool;draft=null;
  document.querySelectorAll('.tool').forEach(x=>x.className='tool'+(x==b?' on':''));draw();});
