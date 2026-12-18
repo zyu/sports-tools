@@ -81,10 +81,14 @@ function fillLabels(){
 }
 $('preset').onchange=async e=>{cfg=await pywebview.api.switch_preset(e.target.value);fillLabels();};
 $('url').onkeydown=async e=>{if(e.key=='Enter'){$('status').textContent=await pywebview.api.open_url($('url').value);
- const m=await pywebview.api.get_match();
- if(m&&Object.keys(m).length){$('m_league').value=m.league_code||'';$('m_season').value=m.season_code||'';
-  $('m_stage').value=m.stage_code||'';$('m_round').value=m.round_no||'';$('m_date').value=m.match_date||'';
-  $('m_home').value=m.home_code||'';$('m_away').value=m.away_code||'';$('m_seq').value=m.match_seq||'';}}};
+ const st=await pywebview.api.get_state(), m=st.match||{};
+ // 换场/重开都要刷新面板：已存的段显示出来，上一场的上下文不残留
+ selSeg=-1; renderSegs(st.segments);
+ $('m_league').value=m.league_code||'';$('m_season').value=m.season_code||'';
+ $('m_stage').value=m.stage_code||'';$('m_round').value=m.round_no||'';$('m_date').value=m.match_date||'';
+ $('m_home').value=m.home_code||'';$('m_away').value=m.away_code||'';$('m_seq').value=m.match_seq||'';
+ if(st.segments.length||st.frame_count)
+  $('status').textContent+=` · 已恢复 ${st.segments.length} 段/${st.frame_count} 帧`;}};
 $('tabSeg').onclick=()=>tab(0); $('tabFrame').onclick=()=>tab(1);
 function tab(i){$('paneSeg').style.display=i?'none':'';$('paneFrame').style.display=i?'':'none';
  $('tabSeg').className='tab'+(i?'':' on');$('tabFrame').className='tab'+(i?' on':'');}
@@ -100,7 +104,8 @@ function pickSeg(i){selSeg=i;const s=window._segs[i];
 async function applySeg(){if(selSeg<0)return alert('先点选一段');
  const r=await pywebview.api.edit_seg(selSeg,Math.round($('segStart').value*1000),
   Math.round($('segEnd').value*1000),$('segScene').value);
- if(r.error)alert(r.error);renderSegs(r.segments,window._pend);}
+ if(r.error)alert(r.error);if(r.sel!==undefined)selSeg=r.sel;
+ renderSegs(r.segments,window._pend);}
 async function seekSeg(){if(selSeg<0)return alert('先点选一段');
  await pywebview.api.seek(window._segs[selSeg].start_ms);}
 async function delSeg(){if(selSeg<0)return alert('先点选一段');renderSegs(await pywebview.api.del_seg(selSeg),window._pend);selSeg=-1;renderSegs(window._segs,window._pend);}
@@ -222,7 +227,7 @@ $('cv').onmousemove=e=>{if(!drag)return;const p=pos(e);
   b.x2=Math.min(1,Math.max(b.x1+0.01,p.x/img.width));
   b.y2=Math.min(1,Math.max(b.y1+0.01,p.y/img.height));}
  draw();};
-$('cv').onmouseup=e=>{if(!drag)return;
+function endDrag(){if(!drag)return;
  if(drag.mode=='arrow'){const[a,b]=draft.points;
    if(Math.hypot(b[0]-a[0],b[1]-a[1])>0.01){annos.push(draft);pickAnno(annos.length-1);}
    draft=null;drag=null;draw();return;}
@@ -232,7 +237,9 @@ $('cv').onmouseup=e=>{if(!drag)return;
    x1:cl(Math.min(drag.x,drag.x+drag.w)/img.width),y1:cl(Math.min(drag.y,drag.y+drag.h)/img.height),
    x2:cl(Math.max(drag.x,drag.x+drag.w)/img.width),y2:cl(Math.max(drag.y,drag.y+drag.h)/img.height),attrs:{}});
   selBox=boxes.length-1;}
- drag=null;draw();};
+ drag=null;draw();}
+// 拖出画布再松手也要收尾，否则 drag 卡住、下次移动还跟着跑
+$('cv').onmouseup=endDrag;document.addEventListener('mouseup',endDrag);
 $('label').onchange=e=>{if(selBox>=0){boxes[selBox].label=e.target.value;draw();}};
 function sharpOf(){try{const c=document.createElement('canvas');
  c.width=Math.min(320,img.width);c.height=Math.round(c.width*img.height/img.width);

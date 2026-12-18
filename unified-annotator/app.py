@@ -26,9 +26,16 @@ class Api:
     def open_url(self, url):
         if not url.startswith("http"): url = "https://" + url
         self.site, self.source_id = core.detect_site(url); self.url = url
+        # 换场先清空再恢复：无存档的新场不能继承上一场的段/帧/上下文，
+        # 否则一保存就串进新场 state、导出混场
+        self.marker = core.Marker(); self.frames = []; self.match = {}
+        self.subjects = []; self.reviews = []
         self._restore()
         self.video.load_url(url)
         return f"{self.site} · {self.source_id or 'source_id 待填'} · 加载中，登录后播放"
+    def get_state(self):
+        return {"segments": self.marker.segments, "match": self.match,
+                "frame_count": len(self.frames)}
     def _probe(self):
         try: return json.loads(self.video.evaluate_js(core.probe_js(self.site)) or "{}")
         except Exception: return {}
@@ -58,10 +65,12 @@ class Api:
             return {"error": "段不存在", "segments": self.marker.segments}
         if end_ms <= start_ms:
             return {"error": "结束不晚于开始", "segments": self.marker.segments}
-        self.marker.segments[i].update(
-            {"start_ms": start_ms, "end_ms": end_ms, "scene_code": scene})
+        seg = self.marker.segments[i]
+        seg.update({"start_ms": start_ms, "end_ms": end_ms, "scene_code": scene})
         self.marker.segments.sort(key=lambda s: s["start_ms"]); self._save()
-        return {"segments": self.marker.segments}
+        # 排序后下标会变，把新下标回给面板，选中别指到别的段
+        return {"segments": self.marker.segments,
+                "sel": self.marker.segments.index(seg)}
     def seek(self, ms):
         try: self.video.evaluate_js(
             f"(()=>{{const v=[...document.querySelectorAll('video')]"
